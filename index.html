@@ -141,16 +141,58 @@
   @media (max-width: 700px) {
     .overlay { position: fixed; padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); z-index: 30; }
   }
-  /* Móvil acostado: el juego llena la pantalla y los botones quedan debajo */
-  @media (orientation: landscape) and (max-height: 520px) {
-    header, .help { display: none !important; }
-    .wrap { padding-block: 6px; gap: 6px; }
-    .hud { padding: 4px 10px; font-size: 11px; }
-    .stage { width: auto; height: calc(100svh - 150px); margin: 0 auto; }
-    .pad button { height: 60px; }
-    .pad button.jump { width: 76px; height: 76px; }
-    .pad button.dash { width: 64px; height: 64px; }
-    .overlay { position: fixed; z-index: 30; }
+  /* PC: el juego se ajusta al alto de la ventana para verse completo */
+  .stage { width: min(100%, max(560px, calc((100svh - 230px) * 5 / 3))); margin-inline: auto; }
+  .hud { width: min(100%, max(560px, calc((100svh - 230px) * 5 / 3))); margin-inline: auto; }
+
+  /* Celular: pantalla completa y controles transparentes encima del juego */
+  .mobile, .mobile body { height: 100%; overflow: hidden; background: #000; }
+  .mobile .wrap { position: fixed; inset: 0; max-width: none; padding: 0; gap: 0; display: block; }
+  .mobile header, .mobile .help { display: none !important; }
+  .mobile .stage { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; aspect-ratio: auto; border: 0; box-shadow: none; background: #000; }
+  .mobile canvas { width: 100%; height: 100%; object-fit: contain; }
+  .mobile .hud {
+    position: fixed; top: env(safe-area-inset-top, 0px); left: 0; right: 0; width: auto; z-index: 8;
+    background: transparent; border: 0; gap: 4px 14px; font-size: 11px; pointer-events: none;
+    padding: 8px max(14px, env(safe-area-inset-right, 0px)) 0 max(14px, env(safe-area-inset-left, 0px));
+    text-shadow: 1px 1px 0 #1d1420, -1px 1px 0 #1d1420, 1px -1px 0 #1d1420, -1px -1px 0 #1d1420;
+  }
+  .mobile .hud button { pointer-events: auto; background: rgba(29, 24, 38, 0.45); border-color: rgba(255, 255, 255, 0.45); border-radius: 999px; padding: 6px 14px; }
+  .mobile .chip { display: none !important; }
+  .mobile .meter { background: rgba(29, 24, 38, 0.5); border-color: rgba(255, 255, 255, 0.4); }
+  .mobile .pad {
+    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 7; pointer-events: none; align-items: flex-end;
+    padding: 0 max(18px, env(safe-area-inset-right, 0px)) max(14px, env(safe-area-inset-bottom, 0px)) max(18px, env(safe-area-inset-left, 0px));
+  }
+  .mobile .pad .grp { gap: 14px; align-items: flex-end; }
+  .mobile .pad button {
+    pointer-events: auto; width: min(20vh, 88px); height: min(20vh, 88px); border-radius: 50%;
+    background: rgba(255, 255, 255, 0.13); border: 3px solid rgba(255, 255, 255, 0.45); color: rgba(255, 255, 255, 0.85); font-size: 24px;
+  }
+  .mobile .pad button.jump { width: min(25vh, 108px); height: min(25vh, 108px); background: rgba(217, 119, 87, 0.3); border-color: rgba(255, 190, 160, 0.65); font-size: 12px; }
+  .mobile .pad .grp button.dash { background: linear-gradient(to top, rgba(94, 200, 242, 0.4) var(--fill, 100%), rgba(255, 255, 255, 0.08) var(--fill, 100%)); border-color: rgba(160, 225, 250, 0.65); font-size: 12px; }
+  .mobile .pad button.on { background: rgba(255, 255, 255, 0.35); transform: scale(0.94); }
+  .mobile .overlay { position: fixed; z-index: 30; }
+  .mobile.menu-open .pad, .mobile.menu-open .hud, .mobile.menu-open .rotate-tip { display: none !important; }
+  .overlay { place-items: safe center; }
+  /* Pantallas bajas (celular acostado): menús más compactos */
+  @media (max-height: 440px) {
+    .card { padding: 10px 14px; gap: 6px; }
+    .card h2 { font-size: 16px; }
+    .card p { font-size: 12px; }
+    .menu { gap: 5px; }
+    .menu button { padding: 6px 10px; font-size: 12px; }
+    .menu.grid button:not(.back) { padding: 6px 0; font-size: 16px; }
+    #preview { width: 96px; height: 72px; }
+  }
+  .mobile .bossbar { top: calc(env(safe-area-inset-top, 0px) + 40px); }
+  .rotate-tip { display: none; }
+  @media (orientation: portrait) {
+    .mobile .rotate-tip {
+      display: block; position: fixed; top: 18%; left: 50%; transform: translateX(-50%); z-index: 9; white-space: nowrap;
+      padding: 8px 14px; background: rgba(29, 24, 38, 0.85); border: 2px solid var(--spark); color: var(--ink);
+      font-family: var(--display); font-size: 12px; pointer-events: none;
+    }
   }
   @media (prefers-reduced-motion: reduce) { .banner.show { animation-timing-function: steps(1); } }
 </style>
@@ -175,6 +217,7 @@
     <canvas id="game" width="320" height="192" aria-label="Juego de plataformas con Clawd"></canvas>
     <div class="banner" id="banner"></div>
     <div class="hint" id="hint" hidden></div>
+    <div class="rotate-tip">Gira el teléfono para jugar mejor ↻</div>
     <div class="bossbar" id="bossbar" hidden><span>Bacteriófago</span><span class="bhp" id="bossHp"></span></div>
     <div class="overlay" id="overlay">
       <div class="card">
@@ -214,7 +257,8 @@
 <script>
 (() => {
 'use strict';
-const W = 320, H = 192, T = 16, ROWS = 12;
+let W = 320; // ancho interno: en celular se estira para llenar la pantalla
+const H = 192, T = 16, ROWS = 12;
 const ACC = 0.32, MAXV = 2.1, G = 0.32, JUMP = 6.4, MAXFALL = 6.5;
 const SPRING = 8.6, DASH_V = 5.2, DASH_T = 12, DASH_CD = 180; // 180 cuadros = 3 segundos
 const cv = document.getElementById('game');
@@ -470,7 +514,7 @@ const keys = { left: false, right: false, jump: false, dash: false };
 const padState = { left: false, right: false, jump: false, dash: false };
 const held = k => keys[k] || padState[k];
 // ---------- versión y partida guardada (un solo objeto, listo para la tienda y los modos)
-const GAME_VERSION = 6, GAME_VERSION_NAME = '1.5';
+const GAME_VERSION = 7, GAME_VERSION_NAME = '1.6';
 window.__clawdVersion = GAME_VERSION;
 const SAVE_KEY = 'clawd-save';
 const DATA = {
@@ -799,6 +843,7 @@ function openMenu(kind) {
     menuEl.appendChild(b);
   });
   document.getElementById('preview').hidden = kind !== 'shop';
+  document.documentElement.classList.add('menu-open');
   overlay.hidden = false;
   hint.hidden = true;
   const first = items.findIndex(it => !it.disabled);
@@ -863,7 +908,7 @@ function menuBack() {
   if (menuKind === 'pause') resume();
   else if (menuKind === 'levels' || menuKind === 'shop') openMenu('title');
 }
-function closeMenu() { overlay.hidden = true; menuKind = null; if (document.activeElement) document.activeElement.blur(); }
+function closeMenu() { overlay.hidden = true; menuKind = null; document.documentElement.classList.remove('menu-open'); if (document.activeElement) document.activeElement.blur(); }
 
 // ---------- flujo del juego
 function placePlayer() {
@@ -1712,8 +1757,24 @@ function update() {
 // ---------- dibujo
 const sky = ctx.createLinearGradient(0, 0, 0, H);
 sky.addColorStop(0, '#5fb3e0'); sky.addColorStop(0.55, '#a6dcef'); sky.addColorStop(1, '#f3ead2');
-const vignette = ctx.createRadialGradient(W / 2, H / 2, H * 0.45, W / 2, H / 2, W * 0.62);
-vignette.addColorStop(0, 'rgba(20,10,30,0)'); vignette.addColorStop(1, 'rgba(20,10,30,0.22)');
+let vignette;
+function buildVignette() {
+  vignette = ctx.createRadialGradient(W / 2, H / 2, H * 0.45, W / 2, H / 2, W * 0.62);
+  vignette.addColorStop(0, 'rgba(20,10,30,0)'); vignette.addColorStop(1, 'rgba(20,10,30,0.22)');
+}
+buildVignette();
+// Ajuste a la pantalla: en celular, pantalla completa con el ancho del juego adaptado a la proporción del teléfono
+const isMobile = () => matchMedia('(hover: none) and (pointer: coarse)').matches;
+function fitScreen() {
+  const mob = isMobile();
+  document.documentElement.classList.toggle('mobile', mob);
+  let w = 320;
+  if (mob && innerWidth > innerHeight) w = Math.max(320, Math.min(400, Math.round(H * innerWidth / innerHeight)));
+  if (w !== W) { W = w; cv.width = W; ctx.imageSmoothingEnabled = false; buildVignette(); }
+}
+addEventListener('resize', fitScreen);
+addEventListener('orientationchange', () => setTimeout(fitScreen, 150));
+fitScreen();
 function pine(x, base, h, col, dark) {
   ctx.fillStyle = dark; ctx.fillRect(x + 3, base - 3, 2, 3);
   for (let i = 0; i < h; i++) {
