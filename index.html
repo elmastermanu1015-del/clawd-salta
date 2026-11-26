@@ -78,6 +78,7 @@
   .card h2 { margin: 0; font-family: var(--display); font-weight: 400; font-size: clamp(16px, 3.4vw, 24px); color: var(--spark); text-wrap: balance; }
   .card p { margin: 0; color: var(--ink); font-size: clamp(13px, 2.2vw, 16px); text-wrap: pretty; min-height: 1.4em; }
   .menu { display: flex; flex-direction: column; gap: 7px; }
+  #preview { align-self: center; width: 144px; height: 108px; image-rendering: pixelated; background: #2a2336; border: 2px solid var(--line); }
   .menu.grid { display: grid; grid-template-columns: repeat(4, 1fr); }
   .menu.grid .back { grid-column: 1 / -1; }
   .menu button {
@@ -178,6 +179,7 @@
     <div class="overlay" id="overlay">
       <div class="card">
         <h2 id="ovTitle">Clawd Salta</h2>
+        <canvas id="preview" width="48" height="36" hidden aria-label="Vista previa del sombrero"></canvas>
         <p id="ovText"></p>
         <div class="menu" id="menu"></div>
       </div>
@@ -411,12 +413,12 @@ const LEVELS = [
     a.start(3);
     a.sign(5, 'Cuando choca o se cansa, su cola se encoge: ¡salta sobre su cabeza!');
     // plataformas para esquivar el rayo y las ondas
-    a.plat(7, 2, 4, '-'); a.plat(7, 34, 4, '-');
-    a.plat(5, 8, 3, '-'); a.plat(5, 29, 3, '-');
-    a.plat(7, 15, 3, '-'); a.plat(7, 22, 3, '-');
-    a.plat(3, 13, 4, '-'); a.plat(3, 23, 4, '-');
-    a.spring(11); a.spring(28);
-    a.tok(6, 2, 4); a.tok(6, 34, 4); a.tok(2, 13, 4); a.tok(2, 23, 4);
+    // escaleras a los lados y un descanso al centro; resortes para subir rápido
+    a.plat(7, 2, 3, '-'); a.plat(5, 6, 3, '-'); a.plat(3, 10, 4, '-');
+    a.plat(7, 35, 3, '-'); a.plat(5, 31, 3, '-'); a.plat(3, 26, 4, '-');
+    a.plat(7, 18, 4, '-');
+    a.spring(15); a.spring(24);
+    a.tok(6, 2, 3); a.tok(6, 35, 3); a.tok(2, 10, 4); a.tok(2, 26, 4); a.tok(6, 18, 4);
     a.boss(27); a.bossGoal(36);
   } }
 ];
@@ -468,7 +470,7 @@ const keys = { left: false, right: false, jump: false, dash: false };
 const padState = { left: false, right: false, jump: false, dash: false };
 const held = k => keys[k] || padState[k];
 // ---------- versión y partida guardada (un solo objeto, listo para la tienda y los modos)
-const GAME_VERSION = 5, GAME_VERSION_NAME = '1.4';
+const GAME_VERSION = 6, GAME_VERSION_NAME = '1.5';
 window.__clawdVersion = GAME_VERSION;
 const SAVE_KEY = 'clawd-save';
 const DATA = {
@@ -510,18 +512,57 @@ const DIFF_ORDER = ['facil', 'normal', 'dificil', 'code'];
 const D = () => DIFFS[DATA.diff] || DIFFS.normal;
 const infOn = () => infinite && !D().noInfinite;
 
-// ---------- tienda y modos (preparado; todavía no se muestran)
-// Para activar un sombrero: agregarlo aquí, cobrar DATA.wallet, meter su id en DATA.owned y ponerlo en DATA.equipped.hat.
+// ---------- tienda de sombreros
+// Las chispas (estrellas) se cambian por monedas: 5 chispas = 1 moneda.
+const CHIPS_PER_COIN = 5;
+const coins = () => Math.floor(DATA.wallet / CHIPS_PER_COIN);
+// Rectángulo con contorno oscuro de 1 px, al estilo de los sprites
+function hatBox(g, x, y, w, h, fill) { g.fillStyle = '#1d1420'; g.fillRect(x - 1, y - 1, w + 2, h + 2); g.fillStyle = fill; g.fillRect(x, y, w, h); }
+// Cada sombrero se dibuja centrado en cx, apoyado sobre la cabeza (y = parte de arriba del cuerpo); f = hacia dónde mira
 const COSMETICS = {
-  hat_copa: { slot: 'hat', name: 'Sombrero de copa', price: 60, draw(x, y) {
-    ctx.fillStyle = '#1d1420'; ctx.fillRect(x - 1, y - 1, 14, 3); ctx.fillRect(x + 2, y - 10, 8, 10);
-    ctx.fillStyle = '#3a2f4a'; ctx.fillRect(x, y, 12, 1); ctx.fillRect(x + 3, y - 9, 6, 8);
-    ctx.fillStyle = '#e04848'; ctx.fillRect(x + 3, y - 3, 6, 2);
+  hat_gorra: { slot: 'hat', name: 'Gorra', price: 4, draw(g, cx, y, f) {
+    hatBox(g, cx - 5, y - 4, 10, 4, '#3b7dd8');
+    g.fillStyle = '#1d1420'; g.fillRect(f > 0 ? cx + 4 : cx - 10, y - 2, 7, 3);
+    g.fillStyle = '#2a5aa0'; g.fillRect(f > 0 ? cx + 5 : cx - 10, y - 1, 5, 1);
+    g.fillStyle = '#6fa6f0'; g.fillRect(cx - 4, y - 4, 4, 1);
+    g.fillStyle = '#ffffff'; g.fillRect(cx - 1, y - 5, 2, 1);
   } },
-  hat_vaquero: { slot: 'hat', name: 'Sombrero vaquero', price: 80, draw(x, y) {
-    ctx.fillStyle = '#4a2f1c'; ctx.fillRect(x - 3, y - 1, 18, 2); ctx.fillRect(x - 4, y - 3, 2, 2); ctx.fillRect(x + 14, y - 3, 2, 2); ctx.fillRect(x + 2, y - 7, 8, 6);
-    ctx.fillStyle = '#c48d50'; ctx.fillRect(x - 2, y - 1, 16, 1); ctx.fillRect(x + 3, y - 6, 6, 4);
-    ctx.fillStyle = '#8d5f31'; ctx.fillRect(x + 3, y - 3, 6, 1);
+  hat_fiesta: { slot: 'hat', name: 'Gorro de fiesta', price: 6, draw(g, cx, y) {
+    for (let k = 0; k < 10; k++) {
+      const w = 1 + Math.floor(k * 0.9) * 1;
+      g.fillStyle = '#1d1420'; g.fillRect(cx - (w >> 1) - 1, y - 10 + k, w + 2, 1);
+      g.fillStyle = k % 3 === 0 ? '#ffd166' : '#ff7ab8'; g.fillRect(cx - (w >> 1), y - 10 + k, w, 1);
+    }
+    g.fillStyle = '#ffffff'; g.fillRect(cx - 1, y - 13, 3, 3);
+  } },
+  hat_copa: { slot: 'hat', name: 'Sombrero de copa', price: 8, draw(g, cx, y) {
+    hatBox(g, cx - 7, y - 2, 14, 2, '#2a2333');
+    hatBox(g, cx - 4, y - 11, 8, 9, '#2a2333');
+    g.fillStyle = '#4a3f5a'; g.fillRect(cx - 3, y - 11, 2, 7);
+    g.fillStyle = '#e04848'; g.fillRect(cx - 4, y - 4, 8, 2);
+  } },
+  hat_vaquero: { slot: 'hat', name: 'Sombrero vaquero', price: 10, draw(g, cx, y) {
+    hatBox(g, cx - 9, y - 2, 18, 2, '#c48d50');
+    hatBox(g, cx - 10, y - 4, 2, 2, '#c48d50'); hatBox(g, cx + 8, y - 4, 2, 2, '#c48d50');
+    hatBox(g, cx - 4, y - 8, 8, 6, '#c48d50');
+    g.fillStyle = '#8d5f31'; g.fillRect(cx - 4, y - 4, 8, 1); g.fillRect(cx - 1, y - 8, 2, 1);
+    g.fillStyle = '#dba468'; g.fillRect(cx - 3, y - 7, 2, 2);
+  } },
+  hat_mago: { slot: 'hat', name: 'Sombrero de mago', price: 12, draw(g, cx, y) {
+    for (let k = 0; k < 13; k++) {
+      const w = 1 + Math.floor(k * 0.7);
+      g.fillStyle = '#1d1420'; g.fillRect(cx - (w >> 1) - 1 + (k < 3 ? 1 : 0), y - 14 + k, w + 2, 1);
+      g.fillStyle = '#6c3fae'; g.fillRect(cx - (w >> 1) + (k < 3 ? 1 : 0), y - 14 + k, w, 1);
+    }
+    hatBox(g, cx - 7, y - 2, 14, 2, '#6c3fae');
+    g.fillStyle = '#ffd166'; g.fillRect(cx - 1, y - 8, 1, 1); g.fillRect(cx + 1, y - 5, 1, 1); g.fillRect(cx - 2, y - 4, 1, 1);
+  } },
+  hat_corona: { slot: 'hat', name: 'Corona', price: 20, draw(g, cx, y) {
+    hatBox(g, cx - 5, y - 3, 10, 3, '#ffd166');
+    for (const dx of [-5, -1, 3]) hatBox(g, cx + dx, y - 6, 2, 3, '#ffd166');
+    g.fillStyle = '#e04848'; g.fillRect(cx - 1, y - 2, 2, 1);
+    g.fillStyle = '#5ec8f2'; g.fillRect(cx - 4, y - 2, 1, 1); g.fillRect(cx + 3, y - 2, 1, 1);
+    g.fillStyle = '#fff1a8'; g.fillRect(cx - 5, y - 3, 10, 1);
   } }
 };
 const MODES = {
@@ -529,9 +570,17 @@ const MODES = {
   contrarreloj: { name: 'Contrarreloj', ready: false },
   supervivencia:{ name: 'Supervivencia', ready: false }
 };
-function drawCosmetics(x, y) {
-  const hat = DATA.equipped.hat;
-  if (hat && COSMETICS[hat] && DATA.owned.includes(hat)) COSMETICS[hat].draw(Math.round(x), Math.round(y));
+function drawCosmetics(cx, y, f = 1, g = ctx, hat = DATA.equipped.hat) {
+  if (hat && COSMETICS[hat]) COSMETICS[hat].draw(g, Math.round(cx), Math.round(y), f);
+}
+// Vista previa de la tienda: Clawd con el sombrero elegido
+function drawPreview(hat) {
+  const pv = document.getElementById('preview'), g = pv.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  g.clearRect(0, 0, pv.width, pv.height);
+  g.fillStyle = '#352c45'; g.fillRect(0, 30, pv.width, 6);
+  g.drawImage(CL.idle, 15, 20);
+  drawCosmetics(24, 21, 1, g, hat);
 }
 
 const tile = (tx, ty) => {
@@ -699,13 +748,23 @@ function openMenu(kind) {
     items.push({ label: unlocked > 0 ? 'Empezar desde el nivel 1' : 'Jugar', act: () => startRun(0) });
     items.push({ label: 'Elegir nivel', act: () => openMenu('levels') });
     items.push(difficultyItem(), toggleInfiniteItem(), toggleSoundItem());
-    items.push({ label: 'Tienda · próximamente', disabled: true, act: () => {} });
+    items.push({ label: () => `Tienda · ${coins()} monedas`, act: () => openMenu('shop'), keep: false });
     items.push({ label: 'Modos de juego · próximamente', disabled: true, act: () => {} });
     text += ` Chispas guardadas: ${DATA.wallet} · v${GAME_VERSION_NAME}`;
   } else if (kind === 'levels') {
     title = 'Elegir nivel'; menuGrid = true;
     LEVELS.forEach((d, i) => items.push({ label: i <= unlocked ? String(i + 1) : '🔒', disabled: i > unlocked, desc: i <= unlocked ? d.name : 'Supera el nivel anterior para desbloquearlo', act: () => startRun(i) }));
     items.push({ label: 'Volver', cls: 'back', act: () => openMenu('title') });
+  } else if (kind === 'shop') {
+    title = 'Tienda de sombreros';
+    text = shopText();
+    for (const [id, c] of Object.entries(COSMETICS)) items.push({
+      hat: id,
+      label: () => DATA.owned.includes(id) ? `${c.name} · ${DATA.equipped.hat === id ? 'puesto ✓' : 'ponérselo'}` : `${c.name} · ${c.price} monedas`,
+      act: () => buyOrEquip(id), keep: true
+    });
+    items.push({ hat: null, label: () => 'Quitar sombrero', act: () => { DATA.equipped.hat = null; persist(); refreshShop(); }, keep: true });
+    items.push({ label: 'Volver', act: () => openMenu('title') });
   } else if (kind === 'pause') {
     title = 'Pausa'; text = `Nivel ${n} · ${L.name} · ${D().name}`;
     items = [
@@ -739,6 +798,7 @@ function openMenu(kind) {
     b.addEventListener('mouseenter', () => { if (!it.disabled) setSel(i, false); });
     menuEl.appendChild(b);
   });
+  document.getElementById('preview').hidden = kind !== 'shop';
   overlay.hidden = false;
   hint.hidden = true;
   const first = items.findIndex(it => !it.disabled);
@@ -751,6 +811,7 @@ function setSel(i, sound = true) {
   const b = menuEl.children[i];
   if (b) b.focus({ preventScroll: true });
   if (menuKind === 'levels' && menuItems[i].desc) ovText.textContent = menuItems[i].desc;
+  if (menuKind === 'shop') drawPreview('hat' in menuItems[i] ? menuItems[i].hat : DATA.equipped.hat);
   if (sound) sfx.menu();
 }
 function moveSel(d) {
@@ -777,9 +838,30 @@ function activate(i = sel) {
   it.act();
   if (it.keep) { const b = menuEl.children[i]; if (b) b.textContent = it.label(); }
 }
+function shopText() { return `Tienes ${coins()} monedas (${DATA.wallet} chispas). 5 chispas = 1 moneda.`; }
+function refreshShop() {
+  menuItems.forEach((it, i) => { if (typeof it.label === 'function') menuEl.children[i].textContent = it.label(); });
+  drawPreview(menuItems[sel] && 'hat' in menuItems[sel] ? (menuItems[sel].hat || null) : DATA.equipped.hat);
+}
+function buyOrEquip(id) {
+  const c = COSMETICS[id];
+  if (!DATA.owned.includes(id)) {
+    if (coins() < c.price) {
+      const falta = c.price - coins();
+      ovText.textContent = `Te ${falta === 1 ? 'falta 1 moneda' : `faltan ${falta} monedas`} para ${c.name.toLowerCase()}. ¡Junta más chispas!`;
+      sfx.alert(); return;
+    }
+    DATA.wallet -= c.price * CHIPS_PER_COIN; DATA.owned.push(id); DATA.equipped.hat = id;
+    sfx.coin(); ovText.textContent = `¡Compraste ${c.name.toLowerCase()}! ` + shopText();
+  } else {
+    DATA.equipped.hat = DATA.equipped.hat === id ? null : id;
+    ovText.textContent = shopText();
+  }
+  persist(); refreshShop();
+}
 function menuBack() {
   if (menuKind === 'pause') resume();
-  else if (menuKind === 'levels') openMenu('title');
+  else if (menuKind === 'levels' || menuKind === 'shop') openMenu('title');
 }
 function closeMenu() { overlay.hidden = true; menuKind = null; if (document.activeElement) document.activeElement.blur(); }
 
@@ -1640,19 +1722,19 @@ function pine(x, base, h, col, dark) {
     ctx.fillRect(x + 4 - w, base - 3 - h + i, w * 2, 1);
   }
 }
-function cloud(x, y) {
-  ctx.fillStyle = COL.cloud;
+function cloud(x, y, c1 = COL.cloud, c2 = COL.cloudShade) {
+  ctx.fillStyle = c1;
   ctx.fillRect(x + 8, y - 3, 8, 3);
   ctx.fillRect(x + 4, y, 18, 4);
   ctx.fillRect(x, y + 4, 28, 5);
-  ctx.fillStyle = COL.cloudShade;
+  ctx.fillStyle = c2;
   ctx.fillRect(x, y + 9, 28, 1);
 }
 const skyInfect = ctx.createLinearGradient(0, 0, 0, H);
 skyInfect.addColorStop(0, '#2a1838'); skyInfect.addColorStop(0.6, '#5a2c52'); skyInfect.addColorStop(1, '#9a5a3c');
 const THEMES = {
   day: { sky, mtn: '#9db3d6', snow: '#eef3fb', far: COL.farHill, pine: ['#79b89a', '#5f9c80'], nearTop: COL.nearHillTop, near: COL.nearHill, sun: true, clouds: true, motes: 'rgba(255,255,240,0.7)' },
-  infect: { sky: skyInfect, mtn: '#3f2a55', snow: '#6d4a86', far: '#4e3466', pine: ['#5e3f77', '#4a3060'], nearTop: '#7a4f7c', near: '#62406c', sun: false, clouds: false, motes: 'rgba(255,214,110,0.7)', bacteria: true }
+  infect: { sky: skyInfect, mtn: '#3f2a55', snow: '#6d4a86', far: '#4e3466', pine: ['#5e3f77', '#4a3060'], nearTop: '#7a4f7c', near: '#62406c', sun: false, clouds: false, motes: 'rgba(220,210,255,0.45)', moon: true, grayClouds: true }
 };
 function bacterium(x, y, len, pair) {
   // bacilo amarillo como en las fotos de microscopio
@@ -1678,10 +1760,20 @@ function drawBackground(c) {
     const x = (((i * 97 - c * 0.15 - frame * 0.05) % span) + span) % span - 40;
     cloud(Math.round(x), 16 + ((i * 37) % 44));
   }
-  if (th.bacteria) for (let i = 0; i < 8; i++) {
-    const x = (((i * 83 - c * 0.12 - frame * 0.08 * (1 + (i % 3) * 0.3)) % span) + span) % span - 40;
-    const y = 14 + ((i * 47) % 70) + Math.round(Math.sin(frame * 0.01 + i) * 3);
-    bacterium(Math.round(x), y, 14 + (i % 3) * 4, i % 3 === 0);
+  if (th.moon) {
+    const mx = Math.round(70 - c * 0.02), my = 36;
+    ctx.fillStyle = 'rgba(230,220,255,0.08)';
+    for (const rr of [15, 12]) for (let dy = -rr; dy <= rr; dy++) { const hw = Math.round(Math.sqrt(rr * rr - dy * dy)); ctx.fillRect(mx - hw, my + dy, hw * 2, 1); }
+    for (let dy = -9; dy <= 9; dy++) {
+      const half = Math.round(Math.sqrt(81 - dy * dy));
+      ctx.fillStyle = '#e9e4f2'; ctx.fillRect(mx - half, my + dy, half * 2, 1);
+      ctx.fillStyle = '#cfc7e0'; ctx.fillRect(mx + Math.round(half * 0.35), my + dy, Math.round(half * 0.65), 1);
+    }
+    ctx.fillStyle = '#c3bad6'; ctx.fillRect(mx - 4, my - 3, 3, 3); ctx.fillRect(mx + 2, my + 3, 2, 2); ctx.fillRect(mx - 2, my + 5, 2, 1);
+  }
+  if (th.grayClouds) for (let i = 0; i < 4; i++) {
+    const x = (((i * 131 - c * 0.12 - frame * 0.04) % span) + span) % span - 40;
+    cloud(Math.round(x), 20 + ((i * 29) % 40), '#8f86a3', '#6f6684');
   }
   for (let x = 0; x < W; x += 2) {
     const wx = x + c * 0.1;
@@ -1932,7 +2024,6 @@ function render() {
   if (shake > 0) { sx = Math.round((Math.random() - 0.5) * Math.min(6, shake)); sy = Math.round((Math.random() - 0.5) * Math.min(4, shake)); shake--; }
   ctx.translate(-c + sx, sy);
   const tx0 = Math.max(0, Math.floor(c / T) - 1), tx1 = Math.min(L.width - 1, Math.floor((c + W) / T) + 1);
-  drawPhage(boss);
   // sombras bajo plataformas flotantes
   ctx.fillStyle = 'rgba(30,20,50,0.18)';
   for (let ty = 0; ty < ROWS - 1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
@@ -1944,6 +2035,7 @@ function render() {
     const ch = L.grid[ty][tx];
     if (ch !== ' ') drawTile(ch, tx, ty, tx * T, ty * T);
   }
+  drawPhage(boss);
   // sombra suave bajo Clawd
   if (state === 'play' || state === 'title') {
     let gy = null;
@@ -1971,7 +2063,7 @@ function render() {
   if (!flicker) {
     const pose = clawdPose();
     drawClawd(pose.img, P.x - 3, P.y + pose.dy, pose.sx, pose.sy, P.face < 0, pose.rot);
-    if (!pose.rot) drawCosmetics(P.x - 1, P.y + pose.dy);
+    if (!pose.rot) drawCosmetics(P.x + 5, P.y + pose.dy, P.face);
   }
   for (const p of particles) {
     ctx.fillStyle = p.c;
