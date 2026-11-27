@@ -252,6 +252,11 @@
     stick izquierdo o cruceta moverte · <kbd>A</kbd> saltar · <kbd>X</kbd> / <kbd>B</kbd> / <kbd>RB</kbd> dash ·
     <kbd>Menú</kbd> pausa · en los menús <kbd>A</kbd> elige y <kbd>B</kbd> vuelve
   </p>
+  <p class="help">
+    <strong>Mando PlayStation:</strong>
+    stick izquierdo o cruceta moverte · <kbd>✕</kbd> saltar · <kbd>□</kbd> / <kbd>○</kbd> / <kbd>R1</kbd> dash ·
+    <kbd>Options</kbd> pausa · en los menús <kbd>✕</kbd> elige y <kbd>○</kbd> vuelve
+  </p>
 </main>
 
 <script>
@@ -514,7 +519,7 @@ const keys = { left: false, right: false, jump: false, dash: false };
 const padState = { left: false, right: false, jump: false, dash: false };
 const held = k => keys[k] || padState[k];
 // ---------- versión y partida guardada (un solo objeto, listo para la tienda y los modos)
-const GAME_VERSION = 7, GAME_VERSION_NAME = '1.6';
+const GAME_VERSION = 8, GAME_VERSION_NAME = '1.7';
 window.__clawdVersion = GAME_VERSION;
 const SAVE_KEY = 'clawd-save';
 const DATA = {
@@ -1664,30 +1669,74 @@ function drawBeam(b) {
   drawShield(b);
 }
 
-// ---------- mando (Xbox / XInput, mapeo estándar)
+// ---------- mandos: Xbox, PlayStation (DualShock 4 / DualSense) y genéricos
+// Se leen TODOS los mandos conectados y se combinan, así no importa cuál detecte primero el navegador.
 const padPrev = {};
-let padIndex = null, navHold = 0;
-function getPad() {
+let padIndex = null, navHold = 0, padKind = null;
+const isSony = gp => /054c|sony|playstation|dualsense|dualshock|wireless controller|ps[345]/i.test(gp.id || '');
+function allPads() {
   let pads = [];
-  try { pads = navigator.getGamepads ? navigator.getGamepads() : []; } catch (e) { return null; }
-  if (padIndex !== null && pads[padIndex] && pads[padIndex].connected) return pads[padIndex];
-  for (const p of pads) if (p && p.connected) { padIndex = p.index; setPadChip(true); return p; }
-  return null;
+  try { pads = navigator.getGamepads ? [...navigator.getGamepads()] : []; } catch (e) { return []; }
+  return pads.filter(p => p && p.connected && (p.buttons || []).length >= 4);
 }
-function setPadChip(on) { $('padChip').hidden = !on; }
+function getPad() {
+  const pads = allPads();
+  if (!pads.length) return null;
+  return pads.find(p => p.index === padIndex) || pads[0];
+}
+function setPadChip(on, gp) {
+  padKind = on ? (gp && isSony(gp) ? 'ps' : 'xbox') : null;
+  $('padChip').hidden = !on;
+  $('padChip').textContent = padKind === 'ps' ? '🎮 Mando PlayStation' : '🎮 Mando conectado';
+  document.documentElement.classList.toggle('pad-ps', padKind === 'ps');
+}
 function rumble(ms, power) {
-  const gp = padIndex !== null ? getPad() : null;
-  try { gp && gp.vibrationActuator && gp.vibrationActuator.playEffect('dual-rumble', { duration: ms, strongMagnitude: power, weakMagnitude: power * 0.6 }); } catch (e) {}
+  for (const gp of allPads()) {
+    try {
+      if (gp.vibrationActuator) gp.vibrationActuator.playEffect('dual-rumble', { duration: ms, strongMagnitude: power, weakMagnitude: power * 0.6 });
+      else if (gp.hapticActuators && gp.hapticActuators[0]) gp.hapticActuators[0].pulse(power, ms);
+    } catch (e) {}
+  }
 }
-function pollGamepad() {
-  const gp = getPad();
-  if (!gp) { padState.left = padState.right = padState.jump = padState.dash = false; return; }
+// Cruceta de mandos sin mapeo estándar: viene como un "hat" en un eje (-1 arriba ... 1 arriba-izquierda; >1 suelto)
+function hatDir(v) {
+  if (v === undefined || v > 1.05 || v < -1.05) return {};
+  const k = Math.round((v + 1) / (2 / 7)); // 0..7 empezando en arriba, sentido horario
+  return { up: k === 0 || k === 1 || k === 7, right: k >= 1 && k <= 3, down: k >= 3 && k <= 5, left: k >= 5 && k <= 7 };
+}
+// Traduce un mando a botones comunes: a = saltar/aceptar (A o ✕), bb = B o ○, x = X o □, y = Y o △
+function readPad(gp) {
   const b = i => !!(gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > 0.5));
   const ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
-  const now = {
-    a: b(0), bb: b(1), x: b(2), rb: b(5), rt: b(7), start: b(9),
-    up: b(12) || ay < -0.5, down: b(13) || ay > 0.5, left: b(14) || ax < -0.4, right: b(15) || ax > 0.4
-  };
+  const r = { left: ax < -0.4, right: ax > 0.4, up: ay < -0.5, down: ay > 0.5 };
+  if (gp.mapping === 'standard') {
+    Object.assign(r, { a: b(0), bb: b(1), x: b(2), y: b(3), lb: b(4), rb: b(5), lt: b(6), rt: b(7), back: b(8), start: b(9) });
+    r.up = r.up || b(12); r.down = r.down || b(13); r.left = r.left || b(14); r.right = r.right || b(15);
+  } else if (isSony(gp)) {
+    // DualShock/DualSense en modo DirectInput: □=0 ✕=1 ○=2 △=3, L1=4 R1=5 L2=6 R2=7, Share=8 Options=9
+    Object.assign(r, { x: b(0), a: b(1), bb: b(2), y: b(3), lb: b(4), rb: b(5), lt: b(6), rt: b(7), back: b(8), start: b(9) });
+  } else {
+    Object.assign(r, { a: b(0), bb: b(1), x: b(2), y: b(3), lb: b(4), rb: b(5), lt: b(6), rt: b(7), back: b(8), start: b(9) });
+  }
+  if (gp.mapping !== 'standard') {
+    // la cruceta llega como "hat" en el eje 9 (DualShock/DualSense) o como ejes 6/7 en mandos de 8 ejes
+    let h = hatDir(gp.axes[9]);
+    if (gp.axes.length === 8) h = { left: gp.axes[6] < -0.5, right: gp.axes[6] > 0.5, up: gp.axes[7] < -0.5, down: gp.axes[7] > 0.5 };
+    r.up = r.up || !!h.up; r.down = r.down || !!h.down; r.left = r.left || !!h.left; r.right = r.right || !!h.right;
+  }
+  return r;
+}
+function pollGamepad() {
+  const pads = allPads();
+  if (!pads.length) { padState.left = padState.right = padState.jump = padState.dash = false; if (padKind) setPadChip(false); return; }
+  // combina todos los mandos; el que se esté usando decide los íconos (Xbox o PlayStation)
+  const now = {};
+  for (const gp of pads) {
+    const r = readPad(gp);
+    if (Object.values(r).some(Boolean) && gp.index !== padIndex) { padIndex = gp.index; setPadChip(true, gp); }
+    for (const k in r) now[k] = now[k] || r[k];
+  }
+  if (!padKind) { padIndex = pads[0].index; setPadChip(true, pads[0]); }
   const edge = k => now[k] && !padPrev[k];
   if (menuKind) {
     padState.left = padState.right = padState.jump = padState.dash = false;
@@ -1711,8 +1760,8 @@ function pollGamepad() {
   }
   Object.assign(padPrev, now);
 }
-addEventListener('gamepadconnected', e => { padIndex = e.gamepad.index; setPadChip(true); });
-addEventListener('gamepaddisconnected', e => { if (padIndex === e.gamepad.index) { padIndex = null; setPadChip(false); } });
+addEventListener('gamepadconnected', e => { padIndex = e.gamepad.index; setPadChip(true, e.gamepad); });
+addEventListener('gamepaddisconnected', e => { if (padIndex === e.gamepad.index) { padIndex = null; const p = allPads()[0]; setPadChip(!!p, p); } });
 
 function update() {
   frame++;
