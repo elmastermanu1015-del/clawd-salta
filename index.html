@@ -519,7 +519,7 @@ const keys = { left: false, right: false, jump: false, dash: false };
 const padState = { left: false, right: false, jump: false, dash: false };
 const held = k => keys[k] || padState[k];
 // ---------- versión y partida guardada (un solo objeto, listo para la tienda y los modos)
-const GAME_VERSION = 9, GAME_VERSION_NAME = '1.8';
+const GAME_VERSION = 10, GAME_VERSION_NAME = '1.9';
 window.__clawdVersion = GAME_VERSION;
 const SAVE_KEY = 'clawd-save';
 const DATA = {
@@ -842,9 +842,12 @@ function openMenu(kind) {
   } else if (kind === 'spaceEnd') {
     title = '¡Superaste los 7 niveles!'; text = `Chispas recogidas: ${SPACE.chips()}. El nivel 8, la pelea contra el Fago Titán, llega pronto.`;
     items = [{ label: 'Repetir nivel', act: () => SPACE.start(SPACE.levelIdx()) }, { label: 'Salir al menú', act: toTitle }];
+  } else if (kind === 'spaceWin') {
+    title = '¡Venciste al Fago Titán!'; text = `Completaste la Galaxia de bugs. Chispas: ${SPACE.chips()} (incluye 30 de premio).`;
+    items = [{ label: 'Pelear otra vez', act: () => SPACE.start(7) }, { label: 'Salir al menú', act: toTitle }];
   } else if (kind === 'spaceOver') {
     title = 'Tu nave cayó'; text = `Llegaste al nivel ${SPACE.levelIdx() + 1} de la Galaxia de bugs.`;
-    items = [{ label: 'Reintentar nivel', act: () => SPACE.start(SPACE.levelIdx()) }, toggleInfiniteItem(), { label: 'Salir al menú', act: toTitle }];
+    items = [{ label: 'Reintentar', act: () => SPACE.retry() }, toggleInfiniteItem(), { label: 'Salir al menú', act: toTitle }];
   } else if (kind === 'pause') {
     title = 'Pausa'; text = gameMode === 'espacial' ? `Galaxia de bugs · Nivel ${SPACE.levelIdx() + 1} · ${D().name}` : `Nivel ${n} · ${L.name} · ${D().name}`;
     items = [
@@ -2519,7 +2522,8 @@ const SPACE = (() => {
     { name: 'La nave madre', intro: 'mother', planet: ['#3c3452', '#ff7ab8'], hordes: [
       H3('Llega la nodriza', 'grid', 'sides', ['single', 'crossfire'], [['mother', 1], ['astro', 6]]),
       H3('Nodriza blindada', 'wall', 'top', ['advance', 'minefield'], [['mother', 1], ['escudo', 5], ['mina', 4]]),
-      H3('Ofensiva final', 'v', 'pincer', ['bracket', 'squad', 'pincer'], [['mother', 1], ['worm', 1], ['rocket', 3], ['plato', 4]])] }
+      H3('Ofensiva final', 'v', 'pincer', ['bracket', 'squad', 'pincer'], [['mother', 1], ['worm', 1], ['rocket', 3], ['plato', 4]])] },
+    { name: 'El Fago Titán', intro: null, boss: true, planet: ['#5c1520', '#7a1f2b'], hordes: [] }
   ];
   const TOTAL_LEVELS = 8; // el nivel 8 es el Fago Titán (llega después)
 
@@ -2530,7 +2534,7 @@ const SPACE = (() => {
   const horde = () => LEVELS_SP[lvl].hordes[wave];
   function makeStars() { stars = Array.from({ length: 80 }, (_, i) => ({ x: Math.random() * 400, y: Math.random() * H, z: 1 + (i % 3) })); }
 
-  function start(i) {
+  function start(i, opts = {}) {
     gameMode = 'espacial';
     lvl = Math.min(i, LEVELS_SP.length - 1);
     const id = SHIPS[DATA.spaceShip] ? DATA.spaceShip : 'platillo';
@@ -2541,9 +2545,12 @@ const SPACE = (() => {
     makeStars(); setUI(true); updateHud(); closeMenu(); state = 'play';
     const L = LEVELS_SP[lvl];
     showBanner(`Nivel ${lvl + 1} · ${L.name}`);
-    hint.textContent = `¡Nuevo enemigo: ${ETYPES[L.intro].name}!`; hint.hidden = false;
+    B = null; R = null; HZ = [];
+    if (L.boss) { hint.textContent = '¡Jefe final: el Fago Titán!'; hint.hidden = false; bossInit(); if (opts.r2 && r2Checkpoint) startR2(); else r2Checkpoint = false; }
+    else { hint.textContent = `¡Nuevo enemigo: ${ETYPES[L.intro].name}!`; hint.hidden = false; }
   }
-  function exit() { gameMode = 'historia'; setUI(false); levelIndex = 0; }
+  function retry() { start(lvl, { r2: r2Checkpoint }); }
+  function exit() { gameMode = 'historia'; setUI(false); levelIndex = 0; B = null; R = null; r2Checkpoint = false; bossBar.querySelector('span').textContent = 'Bacteriófago'; }
   function setUI(on) {
     $('hLevels').textContent = on ? TOTAL_LEVELS : LEVELS.length;
     const pj = document.querySelector('.pad .jump'), pd = document.querySelector('.pad .dash');
@@ -2754,6 +2761,8 @@ const SPACE = (() => {
   function update() {
     if (state !== 'play') return;
     t++;
+    if (isBoss() && phase === 'cine') { cineUpdate(); return; }
+    if (isBoss() && (phase === 'r2' || phase === 'won2')) { t--; moonPhaseUpdate(); return; }
     for (const s of stars) { s.y += s.z * 0.35; if (s.y > H) { s.y = 0; s.x = Math.random() * W; } }
     const def = shipDef();
     const jump = held('jump'), dash = held('dash');
@@ -2785,11 +2794,13 @@ const SPACE = (() => {
         S.bitT = 0;
         let best = null, bd = 1e9;
         for (const e of enemies) if (!e.dead && e.mode !== 'wait' && e.y > 0) { const d = Math.hypot(e.x - S.x, e.y - S.y); if (d < bd) { bd = d; best = e; } }
+        if (!best && B && phase === 'r1' && B.open > 0) best = { x: B.x, y: B.top + 20 };
         if (best) { const dx = best.x - S.x, dy = best.y - S.y, d = Math.hypot(dx, dy) || 1; bullets.push({ x: S.x, y: S.y + 4, vx: dx / d * 3.5, vy: dy / d * 3.5, w: 2, h: 2, dmg: 1, c: '#5ec8f2' }); }
       }
     }
-    // hordas: 3 por nivel
-    if (phase === 'intro') { if (++waveT > 90) { phase = 'wave'; spawnWave(); hint.hidden = true; } }
+    // hordas: 3 por nivel (o el jefe en el nivel 8)
+    if (isBoss()) bossR1Update();
+    else if (phase === 'intro') { if (++waveT > 90) { phase = 'wave'; spawnWave(); hint.hidden = true; } }
     else if (phase === 'wave' && enemies.length === 0) {
       wave++;
       if (wave >= LEVELS_SP[lvl].hordes.length) { phase = 'done'; waveT = 0; sfx.clear(); showBanner('¡Nivel superado!'); }
@@ -2808,6 +2819,7 @@ const SPACE = (() => {
     // balas propias
     for (const b of bullets) {
       b.x += b.vx; b.y += b.vy;
+      if (isBoss() && bossBulletHit(b)) continue;
       for (const e of enemies) {
         if (e.dead || e.mode === 'wait' || b.y < -50) continue;
         const d = ETYPES[e.type];
@@ -2857,6 +2869,512 @@ const SPACE = (() => {
     if (flash > 0) flash--;
   }
 
+  // =================== NIVEL 8: EL FAGO TITÁN ===================
+  // Bramido grave y metálico para los láseres del Titán (al estilo de los trípodes de "La guerra de los mundos")
+  function horn(dur = 1.8) {
+    if (!actx || muted) return;
+    try {
+      const t0 = actx.currentTime;
+      const out = actx.createGain();
+      out.gain.setValueAtTime(0.0001, t0); out.gain.exponentialRampToValueAtTime(0.2, t0 + 0.35);
+      out.gain.setValueAtTime(0.2, t0 + dur - 0.5); out.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 7;
+      lp.frequency.setValueAtTime(220, t0); lp.frequency.linearRampToValueAtTime(1500, t0 + 0.6); lp.frequency.linearRampToValueAtTime(500, t0 + dur);
+      const ws = actx.createWaveShaper(); const curve = new Float32Array(256);
+      for (let i = 0; i < 256; i++) { const x = i / 128 - 1; curve[i] = Math.tanh(x * 3.2); }
+      ws.curve = curve;
+      for (const [f, det] of [[55, 0], [55, 9], [82.4, -6], [110, 4], [164.8, -3]]) {
+        const o = actx.createOscillator(); o.type = 'sawtooth';
+        o.frequency.setValueAtTime(f * 0.92, t0); o.frequency.linearRampToValueAtTime(f, t0 + 0.45); o.frequency.linearRampToValueAtTime(f * 0.96, t0 + dur);
+        o.detune.value = det; o.connect(ws); o.start(t0); o.stop(t0 + dur + 0.05);
+      }
+      ws.connect(lp); lp.connect(out); out.connect(actx.destination);
+      const len = Math.floor(actx.sampleRate * dur), buf = actx.createBuffer(1, len, actx.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * 0.6;
+      const ns = actx.createBufferSource(); ns.buffer = buf;
+      const nf = actx.createBiquadFilter(); nf.type = 'lowpass'; nf.frequency.value = 160;
+      const ng = actx.createGain(); ng.gain.value = 0.35;
+      ns.connect(nf); nf.connect(ng); ng.connect(out); ns.start(t0);
+    } catch (e) {}
+    rumble(Math.round(dur * 1000), 0.5);
+  }
+  function boomSound() { tone(90, 30, 0.6, 'sawtooth', 0.12); tone(140, 40, 0.5, 'square', 0.06, 0.05); }
+  const rnd = i => { const v = Math.sin(i * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+
+  // ---------- dibujo del Fago Titán
+  function drawTitan(g, cx, top, tt, { mode = 'fly', groundY = 0, damage = 0, charge = 0, hit = false, open = false, sink = 0 } = {}) {
+    cx = Math.round(cx); top = Math.round(top);
+    const capH = 38, collarY = top + capH, tailTop = collarY + 4, tailLen = mode === 'walk' ? 12 : 18, base = tailTop + tailLen;
+    for (const i of [-3, -2, -1, 1, 2, 3]) {
+      const s = Math.sign(i), k = Math.abs(i), hipX = cx + s * (4 + k * 2), hipY = base - 2;
+      let kneeX, kneeY, footX, footY;
+      if (mode === 'walk') {
+        const step = sink ? 0 : Math.sin(tt * 0.12 + i * 1.7) * 3;
+        footX = cx + s * (10 + k * 11) + step; footY = groundY + sink;
+        kneeX = (hipX + footX) / 2 + s * 4; kneeY = Math.min(hipY, footY) - 10 - k * 3;
+      } else {
+        const flex = Math.sin(tt * 0.06 + k) * 3;
+        kneeX = cx + s * (12 + k * 6); kneeY = hipY - 4 - k * 4 + flex; footX = cx + s * (8 + k * 5); footY = hipY + 8 + k * 2 - flex;
+      }
+      thick(g, hipX, hipY, kneeX, kneeY, '#2a1a22', 4); thick(g, kneeX, kneeY, footX, footY, '#2a1a22', 4);
+      thick(g, hipX, hipY, kneeX, kneeY, k === 2 ? '#8a90a6' : '#5a4f78', 2); thick(g, kneeX, kneeY, footX, footY, '#8a90a6', 2);
+      px(g, kneeX - 1, kneeY - 1, 3, 3, '#ff3b3b');
+      px(g, footX - 2, footY - 1, 2, 3, '#c9cde0'); px(g, footX + 1, footY - 1, 2, 3, '#c9cde0');
+    }
+    px(g, cx - 6, tailTop - 1, 12, tailLen + 2, '#2a1a22');
+    for (let y = tailTop; y < base; y += 3) { px(g, cx - 5, y, 10, 2, '#3c3452'); px(g, cx - 5, y + 2, 10, 1, '#241e33'); px(g, cx + 3, y, 1, 1, '#ff3b3b'); }
+    px(g, cx - 7, base - 1, 14, 4, '#2a1a22'); px(g, cx - 6, base, 12, 2, '#5a4f78');
+    px(g, cx - 3, base + 2, 6, 2, charge > 0 ? (tt % 4 < 2 ? '#a7ff9e' : '#3cff6e') : '#2ecc71');
+    if (charge > 0) ellipse(g, cx, base + 4, 4 + charge * 4, 3 + charge * 3, 'rgba(120,255,140,0.35)');
+    px(g, cx - 10, collarY - 1, 20, 5, '#2a1a22'); px(g, cx - 9, collarY, 18, 3, '#8a90a6'); px(g, cx - 9, collarY, 18, 1, '#c9cde0');
+    for (let r = 0; r < capH; r++) {
+      const half = r < 10 ? Math.round(3 + r * 1.5) : r < 28 ? 18 : Math.round(18 - (r - 28) * 1.6);
+      px(g, cx - half - 1, top + r, half * 2 + 2, 1, '#1a0a10');
+      const band = r % 9 === 8;
+      px(g, cx - half, top + r, half * 2, 1, hit ? '#ffffff' : band ? '#3a0f17' : '#7a1f2b');
+      if (!hit && !band) px(g, cx, top + r, half, 1, '#5c1520');
+    }
+    for (const r of [8, 17, 26]) for (const dx of [-14, -7, 7, 14]) px(g, cx + dx, top + r, 1, 1, '#c9cde0');
+    for (const dx of [-6, 0, 6]) { px(g, cx + dx - 1, top - 3, 2, 3, '#2a1a22'); px(g, cx + dx - 1, top - 4, 1, 2, '#c9cde0'); }
+    // ventana del ADN: cerrada con persiana metálica o abierta (punto débil)
+    px(g, cx - 7, top + 11, 14, 17, '#1a0a10'); px(g, cx - 6, top + 12, 12, 15, '#0f1a12');
+    for (let r = 0; r < 14; r++) { const o = Math.sin(r * 0.55 + tt * 0.08) * 4; px(g, cx + o, top + 13 + r, 1, 1, '#7dff8a'); px(g, cx - o, top + 13 + r, 1, 1, '#2ecc71'); }
+    if (!open) for (let r = 0; r < 15; r += 3) { px(g, cx - 6, top + 12 + r, 12, 2, '#5a4f78'); px(g, cx - 6, top + 12 + r, 12, 1, '#8a90a6'); }
+    else { ring(g, cx, top + 19, 9, 10, tt % 10 < 5 ? '#ffd166' : '#ff7a3c'); }
+    const eye = 2 + Math.round((Math.sin(tt * 0.1) + 1));
+    ellipse(g, cx, top + 7, eye, 2, '#ff3b3b'); px(g, cx - 1, top + 6, 1, 1, '#ffd0d0');
+    if (damage > 0) {
+      px(g, cx - 12, top + 20, 1, 5, '#1a0a10'); px(g, cx - 11, top + 24, 3, 1, '#1a0a10'); px(g, cx + 10, top + 4, 1, 6, '#1a0a10');
+      if (tt % 6 < 3) px(g, cx + 9 + (tt % 3), top + 9 - (tt % 5), 1, 1, '#ffd166');
+    }
+  }
+  // satélite (de fondo y en pedazos)
+  function drawSatellite(g, x, y, a = 0) {
+    g.save(); g.translate(Math.round(x), Math.round(y)); g.rotate(a);
+    for (const s of [-1, 1]) { px(g, s > 0 ? 7 : -21, -5, 14, 10, '#1a2a4a'); for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) px(g, (s > 0 ? 8 : -20) + i * 4, -4 + j * 5, 3, 4, '#3b7dd8'); px(g, s > 0 ? 4 : -7, -1, 3, 2, '#8a90a6'); }
+    px(g, -5, -6, 10, 12, '#2a1a22'); px(g, -4, -5, 8, 10, '#d8b53a'); px(g, -4, -5, 8, 2, '#f2d96a');
+    ellipse(g, 0, -10, 4, 2, '#e3e6f0'); px(g, 0, -14, 1, 4, '#c9cde0');
+    g.restore();
+  }
+  function drawDebris(g, d) {
+    g.save(); g.translate(Math.round(d.x), Math.round(d.y)); g.rotate(d.rot);
+    const s = d.big ? 1 : 0.6;
+    if (d.shape === 'panel') { px(g, -8 * s - 1, -5 * s - 1, 16 * s + 2, 10 * s + 2, '#0f1a30'); px(g, -8 * s, -5 * s, 16 * s, 10 * s, '#3b7dd8'); px(g, -8 * s, -1, 16 * s, 1, '#1a2a4a'); px(g, -1, -5 * s, 1, 10 * s, '#1a2a4a'); }
+    else if (d.shape === 'dish') { ellipse(g, 0, 0, 7 * s + 1, 4 * s + 1, '#2a1a22'); ellipse(g, 0, 0, 7 * s, 4 * s, '#e3e6f0'); px(g, -1, -6 * s, 2, 5 * s, '#8a90a6'); }
+    else { px(g, -5 * s - 1, -5 * s - 1, 10 * s + 2, 10 * s + 2, '#2a1a22'); px(g, -5 * s, -5 * s, 10 * s, 10 * s, '#d8b53a'); px(g, -5 * s, -5 * s, 10 * s, 2, '#f2d96a'); }
+    if (d.flash > 0) { g.globalAlpha = 0.6; px(g, -6, -6, 12, 12, '#ffffff'); g.globalAlpha = 1; }
+    g.restore();
+    if (t % 4 === 0) fx.push({ x: d.x, y: d.y - 4, vx: 0, vy: -0.3, life: 14, c: 'rgba(255,180,80,0.8)' });
+  }
+
+  // ---------- estado del jefe
+  let B = null, HZ = [], r2Checkpoint = false;
+  const isBoss = () => !!LEVELS_SP[lvl].boss;
+  function updateBar(hp, max, label) {
+    bossBar.hidden = false; bossBar.querySelector('span').textContent = label;
+    bossHp.innerHTML = '';
+    const n = 12, on = Math.ceil(hp / max * n);
+    for (let i = 0; i < n; i++) { const s = document.createElement('i'); if (i >= on) s.classList.add('off'); bossHp.appendChild(s); }
+  }
+  function bossInit() {
+    const hp = Math.round(70 * D().enemy);
+    B = { x: W / 2, top: -110, hp, max: hp, mode: 'enter', t: 0, cycle: 0, open: 0, hitF: 0, sat: false, satX: -40, charge: 0, c: 0 };
+    HZ = []; phase = 'r1';
+    updateBar(hp, hp, 'Fago Titán');
+  }
+  const R1_ATTACKS = ['hook', 'curtain', 'mortar', 'pinzas', 'curtain', 'reinforce'];
+  function titanBase() { return { x: B.x, y: B.top + 38 + 4 + 18 + 4 }; }
+  function startAttack(name) {
+    B.mode = name; B.t = 0;
+    const base = titanBase();
+    if (name === 'hook') { HZ.push({ kind: 'hook', state: 'aim', t: 0, tx: S.x, x0: base.x, y0: base.y, hx: base.x, hy: base.y }); sfx.alert(); }
+    else if (name === 'curtain') {
+      const lanes = [0.15, 0.32, 0.5, 0.68, 0.85].map(f => Math.round(W * f));
+      const safe = Math.floor(Math.random() * 5);
+      const pick = lanes.filter((_, i) => i !== safe).sort(() => Math.random() - 0.5).slice(0, 3);
+      HZ.push({ kind: 'curtain', lanes: pick, t: 0 }); horn(2.2); B.charge = 1;
+    } else if (name === 'mortar') {
+      for (let i = 0; i < 3; i++) { const tx = Math.max(20, Math.min(W - 20, S.x + (i - 1) * 50)); HZ.push({ kind: 'glob', x: base.x, y: base.y, vx: (tx - base.x) / 70, vy: -2.4, ty: H - 70 - i * 10 }); }
+      sfx.spit();
+    } else if (name === 'pinzas') {
+      for (const [vx, vy] of [[-1.6, 1.2], [1.6, 1.2], [-1.1, 1.7], [1.1, 1.7]]) HZ.push({ kind: 'pincer', x: base.x, y: base.y, vx: vx * D().enemy, vy: vy * D().enemy, life: 300, rot: 0 });
+      sfx.clang();
+    } else if (name === 'reinforce') {
+      const list = [];
+      for (let i = 0; i < 6; i++) list.push({ type: i < 4 ? 'astro' : 'plato', hp: 1, mode: 'wait', t: -i * 8, x: -40, y: -40, flash: 0, side: i % 2 ? 1 : -1, entry: 'sides' });
+      list.forEach((e, i) => { e.ox = (i - 2.5) * 30; e.oy = 96 + (i % 2) * 12; e.sx = e.side > 0 ? W + 20 : -20; e.sy = -10; enemies.push(e); });
+      showBanner('¡Refuerzos!'); sfx.roar();
+    } else if (name === 'satellite') {
+      B.sat = true; B.satX = -40; showBanner('¡Lluvia de satélite!'); horn(2.6);
+    }
+  }
+  function bossR1Update() {
+    if (!B) return;
+    B.t++; if (B.hitF > 0) B.hitF--; if (B.open > 0) B.open--; if (B.charge > 0 && B.mode !== 'curtain') B.charge = 0;
+    if (B.mode === 'enter') { B.top += (24 - B.top) * 0.03; if (B.t > 140) { B.mode = 'idle'; B.t = 0; hint.hidden = true; } }
+    else { B.x += (W / 2 + Math.sin(t * 0.008) * (W / 2 - 60) - B.x) * 0.02; B.top = 24 + Math.sin(t * 0.04) * 2; }
+    if (B.mode === 'idle' && B.t > Math.max(40, 80 / D().enemy)) {
+      if (!B.satDone && B.hp <= B.max * 0.5) { B.satDone = true; startAttack('satellite'); }
+      else startAttack(R1_ATTACKS[B.cycle++ % R1_ATTACKS.length]);
+    } else if (B.mode !== 'idle' && B.mode !== 'enter') {
+      const len = { hook: 120, curtain: 140, mortar: 90, pinzas: 80, reinforce: 60, satellite: 420 }[B.mode] || 90;
+      if (B.mode === 'satellite') {
+        B.satX += 1.4;
+        if (B.t === 90) { burstAt(B.x, 60, 30, ['#ffd166', '#3b7dd8', '#e3e6f0', '#ff7a3c'], 3); boomSound(); shake = 14; }
+        if (B.t > 90 && B.t < 400 && B.t % Math.round(16 / D().enemy) === 0) {
+          const shapes = ['panel', 'dish', 'body'];
+          HZ.push({ kind: 'debris', x: 20 + Math.random() * (W - 40), y: -16, vx: (Math.random() - 0.5) * 1.2, vy: 0.8 + Math.random() * 0.9, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 0.15, big: Math.random() < 0.45, hp: 0, shape: shapes[Math.floor(Math.random() * 3)], flash: 0 });
+          const d = HZ[HZ.length - 1]; d.hp = d.big ? 3 : 1;
+        }
+      }
+      if (B.t > len) { if (B.mode === 'curtain') { B.open = 230; burstAt(B.x, B.top + 20, 12, ['#ffffff', '#c9cde0']); sfx.thud(); showBanner('¡La ventana del ADN está abierta!'); } B.mode = 'idle'; B.t = 0; B.sat = false; }
+    }
+    if (B.open > 0 && t % 8 === 0) fx.push({ x: B.x - 8 + Math.random() * 16, y: B.top - 2, vx: 0, vy: -0.6, life: 26, c: 'rgba(255,255,255,0.7)' });
+    // peligros del round 1
+    for (const h of HZ) {
+      h.t = (h.t || 0) + 1;
+      if (h.kind === 'hook') {
+        const base = titanBase(); h.x0 = base.x; h.y0 = base.y;
+        if (h.state === 'aim') { h.tx += (S.x - h.tx) * 0.05; if (h.t > 45) { h.state = 'shoot'; h.t = 0; sfx.charge(); } }
+        else if (h.state === 'shoot') { const k = Math.min(1, h.t / 18); h.hx = h.x0 + (h.tx - h.x0) * k; h.hy = h.y0 + (H - 8 - h.y0) * k; if (k >= 1 && h.t > 30) { h.state = 'back'; h.t = 0; } }
+        else { const k = Math.min(1, h.t / 40); h.hx += (h.x0 - h.hx) * k * 0.3; h.hy += (h.y0 - h.hy) * k * 0.3; if (h.t > 40) h.dead = true; }
+        if (h.state !== 'aim' && Math.abs(h.hx - S.x) < 9 && Math.abs(h.hy - (S.y - 4)) < 10) hitShip();
+      } else if (h.kind === 'curtain') {
+        if (h.t === 70) { sfx.beam(); shake = 8; }
+        if (h.t > 70 && h.t < 130) { for (const x of h.lanes) if (Math.abs(S.x - x) < 9) hitShip(); if (t % 3 === 0) shake = Math.max(shake, 2); }
+        if (h.t > 130) h.dead = true;
+      } else if (h.kind === 'glob') {
+        h.x += h.vx; h.y += h.vy; h.vy += 0.07;
+        if (h.vy > 0 && h.y > h.ty) { h.dead = true; burstAt(h.x, h.y, 10, ['#7dff8a', '#2ecc71']); sfx.spit(); for (let i = 0; i < 6; i++) HZ.push({ kind: 'acid', x: h.x + (i - 2.5) * 6, y: h.y, vx: (i - 2.5) * 0.25, vy: 0.6 }); }
+      } else if (h.kind === 'acid') {
+        h.x += h.vx; h.y += h.vy; h.vy = Math.min(2.4, h.vy + 0.05);
+        if (Math.abs(h.x - S.x) < 5 && Math.abs(h.y - (S.y - 4)) < 7) { hitShip(); h.dead = true; }
+        if (h.y > H + 5) h.dead = true;
+      } else if (h.kind === 'pincer') {
+        h.x += h.vx; h.y += h.vy; h.rot += 0.2;
+        if (h.x < 8 || h.x > W - 8) h.vx *= -1; if (h.y < 90 || h.y > H - 6) h.vy *= -1;
+        if (Math.abs(h.x - S.x) < 7 && Math.abs(h.y - (S.y - 4)) < 8) hitShip();
+        if (--h.life <= 0) { h.dead = true; burstAt(h.x, h.y, 5, ['#c9cde0']); }
+      } else if (h.kind === 'debris') {
+        h.x += h.vx; h.y += h.vy; h.rot += h.vr; if (h.flash > 0) h.flash--;
+        if (Math.abs(h.x - S.x) < (h.big ? 10 : 6) && Math.abs(h.y - (S.y - 4)) < (h.big ? 10 : 7)) { hitShip(); h.dead = true; burstAt(h.x, h.y, 8, ['#d8b53a', '#3b7dd8']); }
+        if (h.y > H + 20) h.dead = true;
+      }
+    }
+    HZ = HZ.filter(h => !h.dead);
+    // contacto con el cuerpo del Titán
+    if (!S.dead && Math.abs(S.x - B.x) < 20 && S.y - 20 < B.top + 60) hitShip();
+    if (B.hp <= 0) startCine();
+  }
+  // balas de Clawd contra el Titán y los pedazos de satélite
+  function bossBulletHit(b) {
+    if (!B || phase !== 'r1') return false;
+    for (const h of HZ) {
+      if (h.kind !== 'debris') continue;
+      const r = h.big ? 9 : 5;
+      if (Math.abs(b.x - h.x) < r && Math.abs(b.y - h.y) < r) {
+        b.y = -99; h.hp--; h.flash = 4; tone(900, 600, 0.03, 'square', 0.02);
+        if (h.hp <= 0) {
+          h.dead = true; burstAt(h.x, h.y, 10, ['#d8b53a', '#3b7dd8', '#ffffff']);
+          if (h.big) for (const s of [-1, 1]) HZ.push({ kind: 'debris', x: h.x, y: h.y, vx: s * 1.1, vy: h.vy, rot: 0, vr: s * 0.2, big: false, hp: 1, shape: h.shape, flash: 0 });
+          if (Math.random() < 0.35) drops.push({ type: 'chip', x: h.x, y: h.y, vy: 0.8 });
+        }
+        return true;
+      }
+    }
+    if (B.mode === 'enter') return false;
+    if (Math.abs(b.x - B.x) < 21 && b.y > B.top - 2 && b.y < B.top + 40) {
+      b.y = -99;
+      // con la ventana abierta, cualquier disparo a la cápside le hace daño
+      if (B.open > 0) {
+        B.hp -= b.dmg; B.hitF = 4; tone(500, 200, 0.05, 'square', 0.03);
+        updateBar(Math.max(0, B.hp), B.max, 'Fago Titán');
+      } else if (t % 3 === 0) { tone(2000, 1500, 0.02, 'square', 0.01); fx.push({ x: b.x, y: B.top + 36, vx: (Math.random() - 0.5), vy: 0.5, life: 8, c: '#c9cde0' }); }
+      return true;
+    }
+    return false;
+  }
+  function bossR1Draw(g) {
+    if (!B) return;
+    const satX = Math.min(B.x + 30, -30 + B.t * 1.6);
+    if (B.mode === 'satellite' && B.t < 90) drawSatellite(g, satX, 60 + Math.sin(B.t * 0.05) * 3, B.t * 0.01);
+    for (const h of HZ) {
+      if (h.kind === 'hook') {
+        if (h.state === 'aim') { if (t % 6 < 3) for (let y = h.y0; y < H; y += 6) px(g, h.x0 + (h.tx - h.x0) * ((y - h.y0) / (H - h.y0)), y, 2, 2, 'rgba(255,60,60,0.8)'); }
+        else { thick(g, h.x0, h.y0, h.hx, h.hy, '#2a1a22', 3); thick(g, h.x0, h.y0, h.hx, h.hy, '#8a90a6', 1); px(g, h.hx - 5, h.hy - 2, 4, 7, '#c9cde0'); px(g, h.hx + 1, h.hy - 2, 4, 7, '#c9cde0'); px(g, h.hx - 2, h.hy - 4, 4, 4, '#5a4f78'); }
+      } else if (h.kind === 'curtain') {
+        for (const x of h.lanes) {
+          const y0 = Math.round(B.top + 64);
+          if (h.t < 70) { if (t % 6 < 3) { px(g, x - 9, y0, 1, H - y0, 'rgba(60,255,110,0.7)'); px(g, x + 8, y0, 1, H - y0, 'rgba(60,255,110,0.7)'); } }
+          else if (h.t < 130) {
+            g.fillStyle = 'rgba(60,255,110,0.35)'; g.fillRect(x - 9, y0, 18, H - y0);
+            g.fillStyle = 'rgba(160,255,170,0.9)'; g.fillRect(x - 3, y0, 6, H - y0);
+            g.fillStyle = '#efffef'; g.fillRect(x - 1, y0, 2, H - y0);
+          }
+        }
+      } else if (h.kind === 'glob') { ellipse(g, h.x, h.y, 5, 5, '#1f4a2a'); ellipse(g, h.x, h.y, 4, 4, '#2ecc71'); px(g, h.x - 2, h.y - 2, 2, 2, '#a7ff9e'); }
+      else if (h.kind === 'acid') { px(g, h.x - 1, h.y - 2, 3, 4, '#1f4a2a'); px(g, h.x, h.y - 1, 1, 3, '#7dff8a'); }
+      else if (h.kind === 'pincer') { g.save(); g.translate(Math.round(h.x), Math.round(h.y)); g.rotate(h.rot); px(g, -5, -3, 10, 6, '#2a1a22'); px(g, -4, -2, 3, 4, '#c9cde0'); px(g, 1, -2, 3, 4, '#c9cde0'); px(g, -1, -1, 2, 2, '#ff3b3b'); g.restore(); }
+      else if (h.kind === 'debris') drawDebris(g, h);
+    }
+    drawTitan(g, B.x, B.top, t, { mode: 'fly', hit: B.hitF > 0, open: B.open > 0, charge: B.charge, damage: B.hp < B.max * 0.5 ? 1 : 0 });
+    if (B.mode === 'satellite' && B.t > 50 && B.t < 90) { thick(g, B.x + 18, B.top + 50, satX, 60, '#2a1a22', 3); thick(g, B.x + 18, B.top + 50, satX, 60, '#8a90a6', 1); }
+  }
+
+  // ---------- cinemática: el Titán cae, su último rayo verde derriba a Clawd y ambos caen en una luna
+  function drawMoonSphere(g, cx, cy, r) {
+    g.save(); g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.clip();
+    ellipse(g, cx, cy, r, r, '#4f5466'); ellipse(g, cx - r * 0.18, cy - r * 0.12, r * 1.02, r * 1.02, '#7d8293'); ellipse(g, cx - r * 0.3, cy - r * 0.22, r * 0.9, r * 0.9, '#9ea3b4');
+    for (let i = 0; i < 14; i++) {
+      const a = rnd(i) * Math.PI * 2, d = Math.sqrt(rnd(i + 50)) * r * 0.85, cr = r * (0.05 + rnd(i + 99) * 0.1), x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d * 0.9;
+      ellipse(g, x + cr * 0.15, y + cr * 0.15, cr, cr * 0.85, '#b8bdcc'); ellipse(g, x, y, cr, cr * 0.85, '#6a6f80'); ellipse(g, x - cr * 0.2, y - cr * 0.2, cr * 0.7, cr * 0.6, '#5d6274');
+    }
+    g.restore();
+  }
+  function drawEarth(g, cx, cy, r) {
+    g.save(); g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.clip();
+    ellipse(g, cx, cy, r, r, '#2558a8'); ellipse(g, cx - r * 0.3, cy - r * 0.3, r * 0.8, r * 0.8, '#2f6fc0');
+    for (let i = 0; i < 9; i++) { const x = cx - r * 1.4 + ((rnd(i) * r * 2.8 + t * 0.05) % (r * 2.8)), y = cy - r * 0.8 + rnd(i + 20) * r * 1.6, w = r * (0.18 + rnd(i + 40) * 0.3), h = r * (0.1 + rnd(i + 60) * 0.2); ellipse(g, x, y, w, h, rnd(i + 80) < 0.25 ? '#c8a85a' : '#4fa35a'); }
+    for (let i = 0; i < 5; i++) { const x = cx - r * 1.4 + ((rnd(i + 200) * r * 2.8 + t * 0.08) % (r * 2.8)), y = cy - r * 0.9 + rnd(i + 220) * r * 1.8; px(g, x, y, Math.round(r * 0.5), 1, 'rgba(255,255,255,0.75)'); }
+    ellipse(g, cx + r * 0.62, cy + r * 0.1, r * 0.95, r * 1.1, 'rgba(8,10,30,0.6)');
+    g.restore();
+  }
+  const MGROUND = 160;
+  function moonSurface(g) {
+    for (let x = 0; x < W; x += 2) {
+      const h1 = 14 + Math.round(Math.sin(x * 0.03) * 6 + Math.sin(x * 0.011 + 2) * 8); px(g, x, MGROUND - h1, 2, h1, '#3e4252');
+      const h2 = 6 + Math.round(Math.sin(x * 0.05 + 1) * 4 + Math.sin(x * 0.017) * 4); px(g, x, MGROUND - h2, 2, h2, '#5a5f70'); px(g, x, MGROUND - h2, 2, 1, '#7d8293');
+    }
+    ['#b4b9c8', '#a6abbb', '#989dad', '#8a8fa0'].forEach((c, i) => px(g, 0, MGROUND + (i ? 2 + (i - 1) * 8 : 0), W, i ? 200 : 2, c));
+    for (const [fx2, dy, rw] of [[0.08, 14, 8], [0.42, 10, 6], [0.62, 20, 10], [0.92, 12, 7]]) { const x = W * fx2, y = MGROUND + dy; ellipse(g, x, y - 1, rw + 2, Math.max(2, rw * 0.32) + 1, '#c9cdd9'); ellipse(g, x, y, rw, Math.max(2, rw * 0.3), '#6a6f80'); }
+    for (let i = 0; i < 12; i++) { const x = Math.round(rnd(i + 300) * W), y = MGROUND + 4 + Math.round(rnd(i + 330) * 22); px(g, x, y, 3, 2, '#5d6274'); px(g, x, y, 2, 1, '#c9cdd9'); }
+  }
+  // tapa la cabina con cristal roto (la nave queda vacía cuando Clawd sale)
+  function emptyCockpit(g, id, x, y) {
+    const [ox, oy, r] = { platillo: [0, -6, 10], cohete: [0, -3, 5], caza: [0, -3, 6], alav: [0, -3, 4] }[id];
+    ellipse(g, x + ox, y + oy, r, r, '#1f2f45');
+    g.fillStyle = 'rgba(232,251,255,0.9)';
+    for (const [dx, dy] of [[1, -1], [-1, -1], [1, 1], [-1, 0.6]]) for (let i = 0; i < Math.min(4, r); i++) g.fillRect(Math.round(x + ox + dx * i), Math.round(y + oy + dy * i), 1, 1);
+  }
+  function clawdOnMoon(g, x, feetY, face, frameImg) {
+    g.save(); g.translate(Math.round(x), Math.round(feetY)); g.scale(face < 0 ? -1 : 1, 1);
+    g.drawImage(frameImg, -9, -12); g.restore();
+    ellipse(g, x, feetY - 7, 10, 9, 'rgba(127,208,238,0.22)'); ring(g, x, feetY - 7, 10, 9, '#7fd0ee');
+    px(g, x - 6, feetY - 13, 2, 3, 'rgba(255,255,255,0.8)');
+  }
+  function startCine() {
+    phase = 'cine'; B.c = 0; HZ = []; enemies = []; ebullets = []; bullets = []; drops = []; bossBar.hidden = true;
+    B.cx = B.x; B.ctop = B.top; B.sx = S.x; B.sy = S.y;
+    showBanner('¡Lo derribaste!');
+  }
+  function cineUpdate() {
+    const c = ++B.c;
+    if (c < 60 && c % 6 === 0) { burstAt(B.cx - 20 + Math.random() * 40, B.ctop + Math.random() * 60, 8, ['#ffd166', '#ff7a3c', '#ffffff']); boomSound(); shake = 6; }
+    if (c === 40) { horn(2.4); showBanner('¡Último rayo!'); }
+    if (c === 62) { burstAt(B.sx, B.sy - 10, 24, ['#3cff6e', '#ffd166', '#ffffff']); flash = 10; shake = 12; sfx.die(); }
+    if (c > 62 && c < 250 && c % 3 === 0) { fx.push({ x: B.sx + (Math.random() - 0.5) * 6, y: B.sy - 6, vx: 0.2, vy: -0.6, life: 30, c: 'rgba(80,72,92,0.8)' }); }
+    if (c === 100) showBanner('Caen a la luna…');
+    if (c === 262 || c === 272) { shake = 16; boomSound(); rumble(400, 0.9); }
+    if (c === 262) burstAt(W * 0.27, MGROUND - 2, 30, ['#b4b9c8', '#8a8fa0', '#ffd166']);
+    if (c === 272) burstAt(W * 0.77, MGROUND - 2, 30, ['#b4b9c8', '#8a8fa0', '#ffd166']);
+    if (c === 330) sfx.jump();
+    if (c === 430) { horn(1.6); showBanner('ROUND 2'); }
+    for (const f of fx) { f.x += f.vx; f.y += f.vy; f.life--; }
+    fx = fx.filter(f => f.life > 0);
+    if (flash > 0) flash--;
+    if (c > 500) startR2();
+  }
+  function cineRender(g) {
+    const c = B.c, shipD = shipDef();
+    g.fillStyle = '#0d0a16'; g.fillRect(0, 0, W, H);
+    g.save(); if (shake > 0) { g.translate(Math.round((Math.random() - 0.5) * 4), Math.round((Math.random() - 0.5) * 3)); shake--; }
+    if (c < 240) {
+      for (const s of stars) { g.fillStyle = s.z === 3 ? '#fff' : '#8f86b0'; g.fillRect(Math.round(s.x), Math.round((s.y + c * (c > 100 ? 1.6 : 0.3)) % H), 1, 1); }
+      const k = Math.max(0, (c - 100) / 140);
+      if (c > 100) drawMoonSphere(g, W / 2 + (1 - k) * 120, 38 + k * 230, 16 + k * 190);
+      g.save(); g.translate(B.cx - k * 70, B.ctop + 30 + k * 120); g.rotate(-k * 1.2); drawTitan(g, 0, -30, t, { damage: 1, charge: c > 30 && c < 62 ? 1 : 0 }); g.restore();
+      const spin = c > 62 ? (c - 62) * 0.14 : 0;
+      g.save(); g.translate(B.sx + k * 60, B.sy - (c > 62 ? Math.min(1, (c - 62) / 35) * 20 : 0) + k * 10); g.rotate(spin); shipD.draw(g, 0, 0, t); g.restore();
+      if (c >= 46 && c < 64) { g.fillStyle = 'rgba(60,255,110,0.45)'; g.fillRect(Math.round(B.cx) - 5, B.ctop + 64, 10, B.sy - B.ctop - 64); g.fillStyle = '#efffef'; g.fillRect(Math.round(B.cx) - 1, B.ctop + 64, 2, B.sy - B.ctop - 64); }
+    } else {
+      for (const s of stars) { g.fillStyle = s.z === 3 ? '#fff' : '#8f86b0'; g.fillRect(Math.round(s.x), Math.round(s.y * 0.7), 1, 1); }
+      drawEarth(g, 46, 36, 18);
+      moonSurface(g);
+      const tk = Math.min(1, (c - 240) / 22), sk = Math.min(1, Math.max(0, (c - 246) / 26));
+      const tx = W * 0.27, sx = W * 0.77;
+      if (c < 430) {
+        g.save(); g.beginPath(); g.rect(0, 0, W, MGROUND + 6); g.clip();
+        g.translate(tx - 40 + 40 * tk, -60 + (MGROUND - 24 + 60) * tk); g.rotate(-0.4 - 0.7 * tk); drawTitan(g, 0, -30, t, { damage: 1 }); g.restore();
+      } else {
+        const r = Math.min(1, (c - 430) / 60);
+        g.save(); g.beginPath(); g.rect(0, 0, W, MGROUND + 6); g.clip();
+        drawTitan(g, tx, MGROUND - 82 + (1 - r) * 46, t, { mode: 'walk', groundY: MGROUND, damage: 1 }); g.restore();
+      }
+      g.save(); g.beginPath(); g.rect(0, 0, W, MGROUND + 4); g.clip();
+      const wx = W + 20 + (sx - W - 20) * sk, wy = -30 + (MGROUND - 4 + 30) * sk;
+      g.translate(Math.round(wx), Math.round(wy)); g.rotate(sk < 1 ? (c - 246) * 0.3 : 0.55); shipD.draw(g, 0, 0, sk < 1 ? t : 0);
+      if (c >= 330) emptyCockpit(g, S.ship, 0, 0);
+      g.restore();
+      if (c >= 330) {
+        const k = c - 330, p = Math.min(1, k / 60);
+        const cx = sx - p * 50, feet = MGROUND - 14 - Math.sin(p * Math.PI) * 44 + p * 14 - (p >= 1 ? Math.abs(Math.sin((k - 60) * 0.05)) * 10 : 0);
+        clawdOnMoon(g, cx, feet, -1, CL.idle);
+      }
+      if (c > 440 && Math.floor(t / 15) % 2) { g.font = '22px Silkscreen, monospace'; g.textAlign = 'center'; g.fillStyle = '#1d1420'; g.fillText('ROUND 2', W / 2 + 2, 66); g.fillStyle = '#ffd166'; g.fillText('ROUND 2', W / 2, 64); }
+    }
+    for (const f of fx) px(g, f.x, f.y, 2, 2, f.c);
+    g.restore();
+    if (flash > 0) { g.fillStyle = `rgba(200,255,210,${flash / 16})`; g.fillRect(0, 0, W, H); }
+  }
+
+  // ---------- round 2: a pie en la luna (gravedad lunar y oxígeno)
+  let R = null;
+  const O2_MAX = 1800;
+  function startR2() {
+    phase = 'r2'; r2Checkpoint = true;
+    const hp = { facil: 2, normal: 3, dificil: 4, code: 5 }[DATA.diff] || 3;
+    R = {
+      x: W * 0.62, y: MGROUND, vx: 0, vy: 0, on: true, face: -1, inv: 90, o2: O2_MAX, dashT: 0, dashCd: 0,
+      tx: W * 0.27, lift: 0, tmode: 'walk', tt: 0, cycle: 0, thp: hp, tmax: hp, hitF: 0, leapFrom: 0, leapTo: 0,
+      plats: [{ x: W * 0.12, y: 120, w: 46 }, { x: W / 2 - 24, y: 98, w: 48 }, { x: W * 0.88 - 46, y: 120, w: 46 }],
+      rocks: [], plasma: [], bubbles: []
+    };
+    fx = []; flash = 0; hint.hidden = true;
+    updateBar(hp, hp, 'Fago Titán · Round 2');
+    showBanner('Round 2: ¡a pie en la luna!');
+    $('meterLabel').textContent = 'Oxígeno';
+    const pj = document.querySelector('.pad .jump'), pd = document.querySelector('.pad .dash');
+    if (pj) pj.textContent = 'SALTAR';
+    if (pd) pd.textContent = 'DASH';
+  }
+  const titanTop = () => MGROUND - 82 - R.lift + (R.tmode === 'stuck' ? 6 : 0);
+  function hurtClawd() {
+    if (R.inv > 0 || R.dashT > 0) return;
+    if (!infOn()) lives--;
+    updateHud(); R.inv = 120; R.vy = -2.5; R.vx = R.x < R.tx ? -2 : 2; flash = 8; shake = 8; sfx.die(); rumble(250, 0.7);
+    if (lives <= 0 && !infOn()) { state = 'spaceOver'; openMenu('spaceOver'); }
+  }
+  function r2Attack(name) {
+    R.tmode = name; R.tt = 0;
+    if (name === 'rocks') { shake = 10; boomSound(); for (let i = 0; i < 6; i++) R.rocks.push({ x: 20 + Math.random() * (W - 40), y: -10 - i * 18, vy: 0.4, r: 4 + Math.floor(Math.random() * 3) }); showBanner('¡Lluvia de rocas!'); }
+    else if (name === 'magnet') { horn(2.2); }
+    else if (name === 'plasma') { sfx.spit(); for (const vx of [-1.6, -0.8, 1.2]) R.plasma.push({ x: R.tx, y: MGROUND - 26, vx: vx * D().enemy, vy: -2.2, life: 380 }); }
+    else if (name === 'leap') { R.leapFrom = R.tx; R.leapTo = Math.max(40, Math.min(W - 40, R.x)); sfx.charge(); }
+  }
+  function r2Update() {
+    t++;
+    const jump = held('jump'), dash = held('dash');
+    const jumpEdge = jump && !prevJump, dashEdge = dash && !prevDash;
+    prevJump = jump; prevDash = dash;
+    // Clawd: gravedad lunar
+    let mv = 0; if (held('left')) mv -= 1; if (held('right')) mv += 1;
+    if (mv) R.face = mv;
+    if (dashEdge && R.dashCd === 0) { R.dashT = 12; R.dashCd = 70; sfx.dash(); }
+    if (R.dashT > 0) { R.dashT--; R.vx = R.face * 3.4; }
+    else R.vx += ((mv * 1.6) - R.vx) * 0.2;
+    if (R.dashCd > 0) R.dashCd--;
+    if (jumpEdge && R.on) { R.vy = -4.3; R.on = false; sfx.jump(); }
+    if (!jump && R.vy < -1.6) R.vy = -1.6 + (R.vy + 1.6) * 0.9;
+    // el imán del Titán jala a Clawd
+    if (R.tmode === 'magnet' && R.tt > 40 && R.tt < 160 && R.dashT === 0) R.vx += Math.sign(R.tx - R.x) * 0.13;
+    const prevY = R.y;
+    R.vy = Math.min(3, R.vy + 0.13); R.x += R.vx; R.y += R.vy;
+    R.x = Math.max(8, Math.min(W - 8, R.x));
+    R.on = false;
+    if (R.y >= MGROUND) { R.y = MGROUND; R.vy = 0; R.on = true; }
+    for (const p of R.plats) if (R.vy >= 0 && prevY <= p.y && R.y >= p.y && R.x > p.x - 2 && R.x < p.x + p.w + 2) { R.y = p.y; R.vy = 0; R.on = true; }
+    if (R.inv > 0) R.inv--;
+    // oxígeno: baja con el tiempo; las burbujas de los cráteres lo rellenan
+    R.o2 -= D().enemy;
+    if (t % 110 === 0) R.bubbles.push({ x: [0.08, 0.42, 0.62, 0.92][Math.floor(Math.random() * 4)] * W, y: MGROUND + 8, life: 420 });
+    for (const b of R.bubbles) { b.y -= 0.28; b.x += Math.sin((b.life + t) * 0.05) * 0.3; b.life--; if (Math.hypot(b.x - R.x, b.y - (R.y - 8)) < 10) { b.life = 0; R.o2 = Math.min(O2_MAX, R.o2 + 600); sfx.coin(); } }
+    R.bubbles = R.bubbles.filter(b => b.life > 0 && b.y > -10);
+    if (R.o2 <= 0) { R.o2 = O2_MAX; R.inv = 0; showBanner('¡Sin oxígeno!'); hurtClawd(); }
+    // el Titán
+    R.tt++; if (R.hitF > 0) R.hitF--;
+    if (R.tmode === 'walk') {
+      R.tx += Math.sign(R.x - R.tx) * 0.45 * D().enemy;
+      if (R.tt > Math.max(60, 120 / D().enemy)) r2Attack(['rocks', 'magnet', 'leap', 'plasma', 'magnet', 'leap'][R.cycle++ % 6]);
+    } else if (R.tmode === 'rocks') { if (R.tt > 120) { R.tmode = 'walk'; R.tt = 0; } }
+    else if (R.tmode === 'magnet') { if (R.tt > 170) { R.tmode = 'walk'; R.tt = 0; } }
+    else if (R.tmode === 'plasma') { if (R.tt > 90) { R.tmode = 'walk'; R.tt = 0; } }
+    else if (R.tmode === 'leap') {
+      const p = Math.min(1, R.tt / 90);
+      R.lift = Math.sin(p * Math.PI) * 70; R.tx = R.leapFrom + (R.leapTo - R.leapFrom) * p;
+      if (p >= 1) { R.lift = 0; R.tmode = 'stuck'; R.tt = 0; shake = 16; boomSound(); burstAt(R.tx, MGROUND, 26, ['#b4b9c8', '#8a8fa0']); showBanner('¡Se le atascaron las patas! ¡Salta sobre él!'); }
+    } else if (R.tmode === 'stuck') { if (t % 10 === 0) fx.push({ x: R.tx - 20 + Math.random() * 40, y: MGROUND, vx: 0, vy: -0.3, life: 20, c: '#b4b9c8' }); if (R.tt > 190) { R.tmode = 'walk'; R.tt = 0; } }
+    else if (R.tmode === 'hurt') { if (R.tt > 60) { R.tmode = 'walk'; R.tt = 0; } }
+    R.tx = Math.max(30, Math.min(W - 30, R.tx));
+    // rocas y plasma
+    for (const r of R.rocks) { r.vy = Math.min(1.8, r.vy + 0.025); r.y += r.vy; if (Math.hypot(r.x - R.x, r.y - (R.y - 7)) < r.r + 6) { hurtClawd(); r.y = 999; } if (r.y > MGROUND) { burstAt(r.x, MGROUND, 6, ['#8a8fa0']); r.y = 999; } }
+    R.rocks = R.rocks.filter(r => r.y < 900);
+    for (const p of R.plasma) { p.vy += 0.05; p.x += p.vx; p.y += p.vy; if (p.y > MGROUND - 3) { p.y = MGROUND - 3; p.vy *= -0.85; } if (p.x < 4 || p.x > W - 4) p.vx *= -1; p.life--; if (Math.hypot(p.x - R.x, p.y - (R.y - 7)) < 9) { hurtClawd(); p.life = 0; } }
+    R.plasma = R.plasma.filter(p => p.life > 0);
+    // contacto con el Titán: pisarlo cuando tiene las patas atascadas
+    const top = titanTop();
+    const onCaps = Math.abs(R.x - R.tx) < 20 && R.y > top && R.y - 14 < top + 38;
+    if (onCaps) {
+      if (R.tmode === 'stuck' && R.vy > 0 && R.y - top < 10) {
+        R.thp--; R.hitF = 30; R.vy = -4.6; R.tmode = 'hurt'; R.tt = 0; sfx.stomp(); sfx.clang(); shake = 10; flash = 6;
+        burstAt(R.tx, top, 18, ['#7dff8a', '#ffffff', '#ff3b3b']);
+        updateBar(Math.max(0, R.thp), R.tmax, 'Fago Titán · Round 2');
+        if (R.thp <= 0) { phase = 'won2'; R.wt = 0; bossBar.hidden = true; horn(3); }
+      } else if (R.tmode !== 'hurt') hurtClawd();
+    }
+    for (const f of fx) { f.x += f.vx; f.y += f.vy; f.life--; }
+    fx = fx.filter(f => f.life > 0);
+    if (flash > 0) flash--;
+  }
+  function wonUpdate() {
+    t++; R.wt++;
+    if (R.wt % 5 === 0 && R.wt < 150) { burstAt(R.tx - 20 + Math.random() * 40, titanTop() + Math.random() * 70, 10, ['#7dff8a', '#ff3b3b', '#ffd166', '#ffffff'], 2.6); boomSound(); shake = 6; }
+    if (R.wt === 150) { showBanner('¡Venciste al Fago Titán!'); sfx.clear(); }
+    for (const f of fx) { f.x += f.vx; f.y += f.vy; f.life--; }
+    fx = fx.filter(f => f.life > 0);
+    if (R.wt > 240) {
+      const prize = 30; chips += prize; totalTok += prize;
+      DATA.wallet += chips; DATA.totalEarned += chips; DATA.spaceWon = true; persist();
+      r2Checkpoint = false; state = 'spaceClear'; openMenu('spaceWin');
+    }
+  }
+  function r2Render(g) {
+    dashBar.style.width = Math.round(R.o2 / O2_MAX * 100) + '%'; dashBar.parentElement.classList.toggle('ready', R.o2 > O2_MAX * 0.5);
+    g.fillStyle = '#0d0a16'; g.fillRect(0, 0, W, H);
+    for (const s of stars) { g.fillStyle = s.z === 3 ? '#fff' : '#8f86b0'; g.fillRect(Math.round(s.x), Math.round(s.y * 0.7), 1, 1); }
+    drawEarth(g, 46, 36, 18);
+    g.save(); if (shake > 0) { g.translate(Math.round((Math.random() - 0.5) * 4), Math.round((Math.random() - 0.5) * 3)); shake--; }
+    moonSurface(g);
+    // restos de la nave de Clawd (vacía)
+    g.save(); g.translate(Math.round(W * 0.77), MGROUND - 4); g.rotate(0.55); shipDef().draw(g, 0, 0, 0); emptyCockpit(g, S.ship, 0, 0); g.restore();
+    for (const p of R.plats) { px(g, p.x - 1, p.y - 1, p.w + 2, 7, '#2a1a22'); px(g, p.x, p.y, p.w, 5, '#8a8fa0'); px(g, p.x, p.y, p.w, 1, '#c9cdd9'); px(g, p.x + 3, p.y + 3, 4, 1, '#6a6f80'); }
+    for (const b of R.bubbles) { ellipse(g, b.x, b.y, 4, 4, 'rgba(160,230,255,0.35)'); ring(g, b.x, b.y, 4, 4, '#bfefff'); px(g, b.x - 2, b.y - 2, 1, 1, '#ffffff'); }
+    if (R.wt === undefined || R.wt < 150) {
+      const top = titanTop();
+      if (R.tmode === 'magnet' && R.tt > 40 && R.tt < 160) {
+        const a = Math.atan2((R.y - 8) - (top + 19), R.x - R.tx);
+        for (let d = 10; d < Math.hypot(R.x - R.tx, R.y - top); d += 4) { const w = 2 + Math.sin(d * 0.3 - t * 0.4) * 2; px(g, R.tx + Math.cos(a) * d - w / 2, top + 19 + Math.sin(a) * d - w / 2, w, w, 'rgba(60,255,110,0.7)'); }
+      }
+      g.save(); g.beginPath(); g.rect(0, 0, W, MGROUND + 8); g.clip();
+      if (R.lift > 0) ellipse(g, R.tx, MGROUND, 26 - R.lift * 0.15, 2, 'rgba(20,10,30,0.4)');
+      drawTitan(g, R.tx, top, t, { mode: R.lift > 4 ? 'fly' : 'walk', groundY: MGROUND, damage: 1, hit: R.hitF % 6 > 2, open: R.tmode === 'stuck', sink: R.tmode === 'stuck' ? 6 : 0, charge: R.tmode === 'magnet' ? 1 : 0 });
+      g.restore();
+      if (R.tmode === 'stuck') for (let i = 0; i < 3; i++) { const a = t * 0.12 + i * 2.1; px(g, R.tx + Math.cos(a) * 16, top - 8 + Math.sin(a) * 3, 2, 2, '#ffd166'); }
+    }
+    for (const r of R.rocks) { ellipse(g, r.x, MGROUND, r.r, 1, 'rgba(20,10,30,0.35)'); ellipse(g, r.x, r.y, r.r + 1, r.r + 1, '#2a1a22'); ellipse(g, r.x, r.y, r.r, r.r, '#7d8293'); px(g, r.x - r.r + 2, r.y - r.r + 2, 2, 2, '#c9cdd9'); }
+    for (const p of R.plasma) { ellipse(g, p.x, p.y, 4, 4, '#1f4a2a'); ellipse(g, p.x, p.y, 3, 3, '#3cff6e'); px(g, p.x - 1, p.y - 1, 1, 1, '#efffef'); }
+    if (!(R.inv > 0 && Math.floor(t / 3) % 2)) {
+      const img = !R.on ? CL.jump : Math.abs(R.vx) > 0.4 ? (Math.floor(t / 6) % 2 ? CL.w0 : CL.w1) : CL.idle;
+      clawdOnMoon(g, R.x, R.y, R.face, img);
+      if (R.dashT > 0) fx.push({ x: R.x, y: R.y - 6, vx: 0, vy: 0, life: 6, c: 'rgba(255,255,255,0.5)' });
+    }
+    for (const f of fx) px(g, f.x, f.y, 2, 2, f.c);
+    g.restore();
+    if (R.o2 < O2_MAX * 0.25 && t % 40 < 20) { g.fillStyle = 'rgba(255,60,60,0.12)'; g.fillRect(0, 0, W, H); }
+    if (flash > 0) { g.fillStyle = `rgba(255,255,255,${flash / 20})`; g.fillRect(0, 0, W, H); }
+  }
+  function moonPhaseUpdate() { if (phase === 'cine') cineUpdate(); else if (phase === 'r2') r2Update(); else wonUpdate(); }
+  function moonPhaseRender(g) { if (phase === 'cine') cineRender(g); else r2Render(g); }
+
   // ---------- dibujo
   function drawDrop(g, o) {
     const x = Math.round(o.x), y = Math.round(o.y);
@@ -2867,6 +3385,7 @@ const SPACE = (() => {
   }
   function render() {
     const g = ctx;
+    if (isBoss() && (phase === 'cine' || phase === 'r2' || phase === 'won2')) { moonPhaseRender(g); return; }
     const fill = Math.round((1 - S.bombCd / 900) * 100);
     dashBar.style.width = fill + '%'; dashBar.parentElement.classList.toggle('ready', fill >= 100);
     const grd = g.createLinearGradient(0, 0, 0, H); grd.addColorStop(0, '#0d0a1a'); grd.addColorStop(1, '#1d1430');
@@ -2885,6 +3404,7 @@ const SPACE = (() => {
       g.globalAlpha = 1;
       if (e.burst) { px(g, e.x - 1, e.y - 14, 2, 4, '#ff3b3b'); }
     }
+    if (isBoss()) bossR1Draw(g);
     for (const b of bullets) { px(g, b.x - b.w / 2, b.y, b.w, b.h, b.c); px(g, b.x - b.w / 2, b.y, b.w, 1, '#ffffff'); }
     for (const b of ebullets) {
       if (b.spike) { px(g, b.x - 2, b.y - 2, 4, 4, '#5a1520'); px(g, b.x - 1, b.y - 1, 2, 2, '#ff4d5e'); continue; }
@@ -2909,7 +3429,9 @@ const SPACE = (() => {
     SHIPS[id].draw(g, 24, id === 'platillo' ? 24 : 26, frame);
   }
   return {
-    start, exit, update, render, preview,
+    start, exit, update, render, preview, retry,
+    bossInfo: () => ({ phase, B: B && { hp: B.hp, max: B.max, mode: B.mode, open: B.open, x: Math.round(B.x), top: Math.round(B.top) }, R: R && { thp: R.thp, tmode: R.tmode, o2: R.o2, x: Math.round(R.x), y: Math.round(R.y), tx: Math.round(R.tx) } }),
+    ship: () => S,
     ships: SHIPS, shipIds: SHIP_IDS, levels: LEVELS_SP, total: TOTAL_LEVELS,
     levelIdx: () => lvl, chips: () => chips,
     waveInfo: () => ({ wave, phase, enemies: enemies.length, armor: S && S.armor, weapon: S && S.weapon, modes: [...new Set(enemies.map(e => e.mode))].join('/') })
