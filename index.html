@@ -150,7 +150,7 @@
   .mobile .wrap { position: fixed; inset: 0; max-width: none; padding: 0; gap: 0; display: block; }
   .mobile header, .mobile .help { display: none !important; }
   .mobile .stage { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; aspect-ratio: auto; border: 0; box-shadow: none; background: #000; }
-  .mobile canvas { width: 100%; height: 100%; object-fit: contain; }
+  .mobile canvas { width: 100%; height: 100%; object-fit: contain; touch-action: none; }
   .mobile .hud {
     position: fixed; top: env(safe-area-inset-top, 0px); left: 0; right: 0; width: auto; z-index: 8;
     background: transparent; border: 0; gap: 4px 14px; font-size: 11px; pointer-events: none;
@@ -245,7 +245,7 @@
     <kbd>←</kbd> <kbd>→</kbd> o <kbd>A</kbd> <kbd>D</kbd> moverte ·
     <kbd>Espacio</kbd> / <kbd>↑</kbd> / <kbd>W</kbd> saltar (mantén para más altura) ·
     <kbd>Shift</kbd> / <kbd>X</kbd> / <kbd>J</kbd> dash ·
-    <kbd>Esc</kbd> / <kbd>P</kbd> pausa
+    <kbd>Esc</kbd> / <kbd>P</kbd> pausa · en naves: flechas en todas direcciones y <kbd>Espacio</kbd> bomba
   </p>
   <p class="help">
     <strong>Mando Xbox:</strong>
@@ -515,11 +515,11 @@ let state = 'title', levelIndex = 0, lives = 5, totalTok = 0, levelTok = 0;
 let cam = 0, frame = 0, timer = 0, spawn = { x: 0, y: 0 };
 const P = { x: 0, y: 0, w: 10, h: 10, vx: 0, vy: 0, face: 1, coyote: 0, buf: 0, dashBuf: 0, inv: 0, squash: 0,
   onGround: false, dashT: 0, dashCd: 0, dashReady: true, idleT: 0, pushing: 0, bounced: false };
-const keys = { left: false, right: false, jump: false, dash: false };
-const padState = { left: false, right: false, jump: false, dash: false };
+const keys = { left: false, right: false, jump: false, dash: false, up: false, down: false, bomb: false };
+const padState = { left: false, right: false, jump: false, dash: false, up: false, down: false, bomb: false };
 const held = k => keys[k] || padState[k];
 // ---------- versión y partida guardada (un solo objeto, listo para la tienda y los modos)
-const GAME_VERSION = 10, GAME_VERSION_NAME = '1.9';
+const GAME_VERSION = 11, GAME_VERSION_NAME = '1.10';
 window.__clawdVersion = GAME_VERSION;
 const SAVE_KEY = 'clawd-save';
 const DATA = {
@@ -971,7 +971,7 @@ function loadLevel(i, quiet = false) {
   updateHud();
   if (!quiet) showBanner(`Nivel ${i + 1} · ${L.name}`);
 }
-function startRun(i) { lives = D().lives; totalTok = 0; levelIndex = i; loadLevel(i); closeMenu(); state = 'play'; }
+function startRun(i) { if (gameMode === 'espacial') SPACE.exit(); lives = D().lives; totalTok = 0; levelIndex = i; loadLevel(i); closeMenu(); state = 'play'; }
 function restartLevel() {
   if (gameMode === 'espacial') { SPACE.start(SPACE.levelIdx()); return; } totalTok = Math.max(0, totalTok - levelTok); loadLevel(levelIndex); closeMenu(); state = 'play'; }
 function nextLevel() { levelIndex++; loadLevel(levelIndex); closeMenu(); state = 'play'; }
@@ -1768,7 +1768,7 @@ function readPad(gp) {
 }
 function pollGamepad() {
   const pads = allPads();
-  if (!pads.length) { padState.left = padState.right = padState.jump = padState.dash = false; if (padKind) setPadChip(false); return; }
+  if (!pads.length) { padState.left = padState.right = padState.jump = padState.dash = padState.up = padState.down = padState.bomb = false; if (padKind) setPadChip(false); return; }
   // combina todos los mandos; el que se esté usando decide los íconos (Xbox o PlayStation)
   const now = {};
   for (const gp of pads) {
@@ -1779,7 +1779,7 @@ function pollGamepad() {
   if (!padKind) { padIndex = pads[0].index; setPadChip(true, pads[0]); }
   const edge = k => now[k] && !padPrev[k];
   if (menuKind) {
-    padState.left = padState.right = padState.jump = padState.dash = false;
+    padState.left = padState.right = padState.jump = padState.dash = padState.up = padState.down = padState.bomb = false;
     const dir = now.up ? 'up' : now.down ? 'down' : now.left ? 'left' : now.right ? 'right' : null;
     if (dir) {
       if (!padPrev[dir] ) { moveSelDir(dir); navHold = 18; }
@@ -1791,6 +1791,7 @@ function pollGamepad() {
   } else {
     padState.left = now.left; padState.right = now.right;
     padState.jump = now.a || now.up;
+    padState.up = now.up; padState.down = now.down; padState.bomb = now.a;
     padState.dash = now.x || now.bb || now.rb || now.rt;
     if (state === 'play') {
       if (edge('a') || edge('up')) P.buf = 7;
@@ -2243,6 +2244,8 @@ addEventListener('keydown', e => {
     return;
   }
   if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) { e.preventDefault(); pauseGame(); return; }
+  const VK = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', Space: 'bomb', KeyZ: 'bomb', KeyK: 'bomb' }[e.code];
+  if (VK) { keys[VK] = true; if (VK === 'down') e.preventDefault(); }
   const k = KEYMAP[e.code];
   if (k) {
     e.preventDefault();
@@ -2251,18 +2254,18 @@ addEventListener('keydown', e => {
     keys[k] = true;
   }
 });
-addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) keys[k] = false; });
-addEventListener('blur', () => { keys.left = keys.right = keys.jump = keys.dash = false; });
+addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) keys[k] = false; const VK = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', Space: 'bomb', KeyZ: 'bomb', KeyK: 'bomb' }[e.code]; if (VK) keys[VK] = false; });
+addEventListener('blur', () => { keys.left = keys.right = keys.jump = keys.dash = keys.up = keys.down = keys.bomb = false; });
 document.querySelectorAll('[data-k]').forEach(btn => {
   const k = btn.dataset.k;
   btn.addEventListener('pointerdown', e => {
     e.preventDefault(); initAudio();
     if (k === 'jump' && !keys.jump && state === 'play') P.buf = 7;
     if (k === 'dash' && !keys.dash && state === 'play') P.dashBuf = 5;
-    keys[k] = true; btn.classList.add('on');
+    keys[k] = true; if (k === 'jump') keys.bomb = true; btn.classList.add('on');
     try { btn.setPointerCapture(e.pointerId); } catch (_) {}
   });
-  const up = () => { keys[k] = false; btn.classList.remove('on'); };
+  const up = () => { keys[k] = false; if (k === 'jump') keys.bomb = false; btn.classList.remove('on'); };
   ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => btn.addEventListener(ev, up));
   btn.addEventListener('contextmenu', e => e.preventDefault());
 });
@@ -2765,13 +2768,13 @@ const SPACE = (() => {
     if (isBoss() && (phase === 'r2' || phase === 'won2')) { t--; moonPhaseUpdate(); return; }
     for (const s of stars) { s.y += s.z * 0.35; if (s.y > H) { s.y = 0; s.x = Math.random() * W; } }
     const def = shipDef();
-    const jump = held('jump'), dash = held('dash');
+    const jump = held('bomb'), dash = held('dash');
     const jumpEdge = jump && !prevJump, dashEdge = dash && !prevDash;
     prevJump = jump; prevDash = dash;
     if (S.dead > 0) {
       if (--S.dead === 0) {
         if (lives <= 0 && !infOn()) { state = 'spaceOver'; openMenu('spaceOver'); return; }
-        S.armor = def.armor; S.inv = 150; S.x = W / 2;
+        S.armor = def.armor; S.inv = 150; S.x = W / 2; S.y = H - 22;
       }
     } else {
       let mv = 0; if (held('left')) mv -= 1; if (held('right')) mv += 1;
@@ -2779,7 +2782,11 @@ const SPACE = (() => {
       if (dashEdge && S.dodgeCd === 0) { S.dodgeT = 14; S.dodgeCd = 100; sfx.dash(); }
       if (S.dodgeT > 0) { S.dodgeT--; S.x += S.dir * 4; if (t % 2 === 0) fx.push({ x: S.x, y: S.y - 4, vx: 0, vy: 0, life: 10, c: '#fff', ghost: true }); }
       else S.x += mv * def.speed;
+      // arriba y abajo, como en los juegos de naves clásicos
+      let vm = 0; if (held('up')) vm -= 1; if (held('down')) vm += 1;
+      S.y += vm * def.speed * 0.85;
       S.x = Math.max(16, Math.min(W - 16, S.x));
+      S.y = Math.max(Math.round(H * 0.42), Math.min(H - 22, S.y));
       if (S.dodgeCd > 0) S.dodgeCd--;
       if (jumpEdge && S.bombCd === 0) {
         S.bombCd = 900; flash = 14; shake = 10; sfx.roar(); rumble(300, 0.8);
@@ -3430,6 +3437,10 @@ const SPACE = (() => {
   }
   return {
     start, exit, update, render, preview, retry,
+    drag(dx, dy) {
+      if (!S || S.dead || state !== 'play' || phase === 'cine' || phase === 'r2' || phase === 'won2') return;
+      S.x = Math.max(16, Math.min(W - 16, S.x + dx)); S.y = Math.max(Math.round(H * 0.42), Math.min(H - 22, S.y + dy));
+    },
     bossInfo: () => ({ phase, B: B && { hp: B.hp, max: B.max, mode: B.mode, open: B.open, x: Math.round(B.x), top: Math.round(B.top) }, R: R && { thp: R.thp, tmode: R.tmode, o2: R.o2, x: Math.round(R.x), y: Math.round(R.y), tx: Math.round(R.tx) } }),
     ship: () => S,
     ships: SHIPS, shipIds: SHIP_IDS, levels: LEVELS_SP, total: TOTAL_LEVELS,
@@ -3438,6 +3449,18 @@ const SPACE = (() => {
   };
 })();
 
+// En naves, arrastrar el dedo (o el ratón) sobre el juego mueve la nave
+(() => {
+  let last = null;
+  cv.addEventListener('pointerdown', e => { if (gameMode !== 'espacial') return; last = { x: e.clientX, y: e.clientY, id: e.pointerId }; try { cv.setPointerCapture(e.pointerId); } catch (_) {} });
+  cv.addEventListener('pointermove', e => {
+    if (!last || e.pointerId !== last.id || gameMode !== 'espacial') return;
+    const k = W / cv.clientWidth * 1.15;
+    SPACE.drag((e.clientX - last.x) * k, (e.clientY - last.y) * k);
+    last.x = e.clientX; last.y = e.clientY;
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) cv.addEventListener(ev, () => { last = null; });
+})();
 // ---------- bucle
 // Botón "atrás" de Android: pausa, vuelve en los menús o (devuelve 0) deja salir de la app.
 // El APK pregunta si puede recargar para aplicar una actualización (solo en el menú de inicio)
